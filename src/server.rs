@@ -1,0 +1,760 @@
+//! HTTP surface: the bundled single-page UI, its static assets, and the JSON
+//! API it polls.
+
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
+
+use axum::Json;
+use axum::Router;
+use axum::extract::{Path as UrlPath, Request, State};
+use axum::http::StatusCode;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use serde::{Deserialize, Serialize};
+use zerostack_client_sdk::sessions::{MessageRole, SessionStore};
+
+use crate::artifacts::{self, safe_join, valid_name};
+use crate::providers;
+use crate::{Access, App, Project, turn};
+
+/// Everything `bun run build` wrote to `web/dist`, embedded at compile time.
+mod embedded {
+    include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+}
+
+/// Refuse to pull a file this large into memory to serve it.
+const MAX_SERVED_BYTES: u64 = 256 << 20;
+
+/// Artifact outputs and the UI shell change under a stable URL, so the browser
+/// must revalidate them: a regenerated figure has to show up on the next poll.
+const NO_STORE: &str = "no-store";
+
+pub fn router(app: Arc<App>) -> Router {
+    let api = Router::new()
+        .route("/projects", post(add_project))
+        .route("/projects/{id}", delete(remove_project))
+        .route("/projects/{id}/select", post(select_project))
+        .route("/state", get(state))
+        .route("/transcript", get(transcript))
+        .route("/prompt", post(prompt))
+        .route("/access", post(set_access))
+        .route("/new", post(new_session))
+        .route("/sessions/{id}/select", post(select_session))
+        .route("/providers", get(list_providers))
+        .route("/providers/active", post(set_provider))
+        .route("/providers/{name}/key", post(set_key).delete(clear_key))
+        .route("/artifacts", get(list_artifacts))
+        .route("/artifacts/{name}/source", get(artifact_source))
+        .route("/artifacts/{name}/file/{*path}", get(artifact_file))
+        .route("/artifacts/{name}/regenerate", post(regenerate))
+        .layer(middleware::from_fn_with_state(app.clone(), auth));
+
+    Router::new()
+        .route("/", get(index))
+        .route("/{*path}", get(asset))
+        .nest("/api", api)
+        .with_state(app)
+}
+
+async fn index() -> Response {
+    serve_asset("index.html")
+}
+
+async fn asset(UrlPath(path): UrlPath<String>) -> Response {
+    serve_asset(&path)
+}
+
+/// Serve one file out of the bundle. Hashed build output is immutable; the
+/// shell is not, so a rebuilt UI is picked up on the next reload.
+fn serve_asset(path: &str) -> Response {
+    let Some((file, body)) = lookup(path.trim_start_matches('/')) else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let cache = if file.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        NO_STORE
+    };
+    (
+        [(CONTENT_TYPE, asset_type(file)), (CACHE_CONTROL, cache)],
+        body,
+    )
+        .into_response()
+}
+
+fn lookup(path: &str) -> Option<(&'static str, &'static [u8])> {
+    let path = if path.is_empty() { "index.html" } else { path };
+    embedded::FILES
+        .iter()
+        .copied()
+        .find(|(name, _)| *name == path)
+}
+
+fn asset_type(path: &str) -> &'static str {
+    match path.rsplit_once('.').map(|(_, extension)| extension) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") | Some("webmanifest") => "application/manifest+json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Reaching this UI means reaching a shell on the host, so a configured token
+/// gates every API call.
+async fn auth(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    if token_ok(&app, &request) {
+        next.run(request).await
+    } else {
+        (StatusCode::UNAUTHORIZED, "missing or wrong token").into_response()
+    }
+}
+
+fn token_ok(app: &App, request: &Request) -> bool {
+    let Some(expected) = app.token.as_deref() else {
+        return true;
+    };
+    let from_header = request
+        .headers()
+        .get("x-token")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value == expected);
+    let from_query = request.uri().query().is_some_and(|query| {
+        query.split('&').any(|pair| {
+            let mut parts = pair.splitn(2, '=');
+            parts.next() == Some("token") && parts.next() == Some(expected)
+        })
+    });
+    from_header || from_query
+}
+
+#[derive(Serialize)]
+struct ProjectView {
+    id: String,
+    root: String,
+    artifacts: String,
+    running: bool,
+}
+
+fn project_view(project: &Arc<Project>) -> ProjectView {
+    ProjectView {
+        id: project.id.clone(),
+        root: project.root.display().to_string(),
+        artifacts: project.artifacts.display().to_string(),
+        running: project.inner.lock().unwrap().running,
+    }
+}
+
+/// One conversation in the sidebar.
+#[derive(Serialize)]
+struct SessionView {
+    id: String,
+    title: String,
+    updated: u64,
+    active: bool,
+}
+
+#[derive(Serialize)]
+struct StateView {
+    /// Id of the project every other route operates on, plus the whole list so
+    /// the switcher knows what else is on offer.
+    current: String,
+    projects: Vec<ProjectView>,
+    /// `$HOME`, so the UI can show `~/data/run7` without guessing.
+    home: Option<String>,
+    session: Option<String>,
+    /// Every conversation this project has had, newest first.
+    sessions: Vec<SessionView>,
+    access: Access,
+    running: bool,
+    turn: u64,
+    stream: String,
+    stderr: String,
+    error: Option<String>,
+}
+
+async fn state(State(app): State<Arc<App>>) -> Json<StateView> {
+    let project = app.current();
+    // Read every project's flag before taking the current one's lock:
+    // `project_view` locks it too.
+    let projects: Vec<ProjectView> = app.projects().iter().map(project_view).collect();
+    let inner = project.inner.lock().unwrap();
+    let sessions = inner
+        .sessions
+        .iter()
+        .map(|session| SessionView {
+            id: session.id.clone(),
+            title: session.title.clone(),
+            updated: session.updated,
+            active: inner.session.as_deref() == Some(session.id.as_str()),
+        })
+        .collect();
+    Json(StateView {
+        current: project.id.clone(),
+        projects,
+        home: home().map(|path| path.display().to_string()),
+        session: inner.session.clone(),
+        sessions,
+        access: inner.access,
+        running: inner.running,
+        turn: inner.turn,
+        stream: inner.stream.clone(),
+        stderr: inner.stderr.clone(),
+        error: inner.error.clone(),
+    })
+}
+
+#[derive(Deserialize)]
+struct AddProjectRequest {
+    path: String,
+}
+
+async fn add_project(
+    State(app): State<Arc<App>>,
+    Json(request): Json<AddProjectRequest>,
+) -> Response {
+    let text = request.path.trim();
+    if text.is_empty() {
+        return (StatusCode::BAD_REQUEST, "a directory is required").into_response();
+    }
+    match app.add(&expand_home(text, home().as_deref()), None) {
+        Ok(project) => Json(project_view(&project)).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, format!("{error:#}")).into_response(),
+    }
+}
+
+async fn select_project(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Response {
+    if app.select(&id) {
+        Json(project_view(&app.current())).into_response()
+    } else {
+        (StatusCode::NOT_FOUND, "no such project").into_response()
+    }
+}
+
+async fn remove_project(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Response {
+    match app.remove(&id) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => (StatusCode::CONFLICT, format!("{error:#}")).into_response(),
+    }
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Let the scientist type `~/data/run7` instead of an absolute path.
+fn expand_home(path: &str, home: Option<&FsPath>) -> PathBuf {
+    match (path.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(path),
+    }
+}
+
+#[derive(Serialize)]
+struct Entry {
+    role: &'static str,
+    text: String,
+    tool: Option<String>,
+}
+
+#[derive(Serialize)]
+struct TranscriptView {
+    entries: Vec<Entry>,
+    session: Option<String>,
+    model: String,
+    cost: f64,
+    input_tokens: u64,
+    output_tokens: u64,
+    error: Option<String>,
+}
+
+/// The authoritative transcript, read from the zerostack session file the
+/// daemon is driving.
+async fn transcript(State(app): State<Arc<App>>) -> Json<TranscriptView> {
+    let project = app.current();
+    let (session, error) = {
+        let inner = project.inner.lock().unwrap();
+        (inner.session.clone(), inner.error.clone())
+    };
+    let mut view = TranscriptView {
+        entries: Vec::new(),
+        session: session.clone(),
+        model: String::new(),
+        cost: 0.0,
+        input_tokens: 0,
+        output_tokens: 0,
+        error,
+    };
+    let Some(id) = session else {
+        return Json(view);
+    };
+    let Ok(record) = SessionStore::discover().load(&id) else {
+        return Json(view);
+    };
+
+    view.model = record.model.clone();
+    view.cost = record.total_cost;
+    view.input_tokens = record.total_input_tokens;
+    view.output_tokens = record.total_output_tokens;
+    for message in &record.messages {
+        let role = match message.role {
+            MessageRole::User => "user",
+            MessageRole::Assistant => "assistant",
+            MessageRole::ToolCall | MessageRole::SubagentToolCall => "tool_call",
+            MessageRole::ToolResult => "tool_result",
+            _ => "system",
+        };
+        view.entries.push(Entry {
+            role,
+            text: message.content.clone(),
+            tool: message
+                .tool
+                .as_ref()
+                .and_then(|tool| tool.name().map(str::to_string)),
+        });
+    }
+    Json(view)
+}
+
+#[derive(Deserialize)]
+struct PromptRequest {
+    prompt: String,
+}
+
+async fn prompt(State(app): State<Arc<App>>, Json(request): Json<PromptRequest>) -> Response {
+    let text = request.prompt.trim().to_string();
+    if text.is_empty() {
+        return (StatusCode::BAD_REQUEST, "empty prompt").into_response();
+    }
+    let project = app.current();
+    {
+        // One agent per project: the project directory is the shared state two
+        // agents would fight over.
+        let mut inner = project.inner.lock().unwrap();
+        if inner.running {
+            return (
+                StatusCode::CONFLICT,
+                "an agent is already running in this project",
+            )
+                .into_response();
+        }
+        inner.running = true;
+        inner.stream.clear();
+        inner.stderr.clear();
+        inner.error = None;
+    }
+    let owned = project.clone();
+    let settings = app.providers.clone();
+    tokio::spawn(async move { turn::run(owned, text, settings).await });
+    StatusCode::ACCEPTED.into_response()
+}
+
+#[derive(Deserialize)]
+struct AccessRequest {
+    access: Access,
+}
+
+async fn set_access(
+    State(app): State<Arc<App>>,
+    Json(request): Json<AccessRequest>,
+) -> Json<Access> {
+    let project = app.current();
+    project.inner.lock().unwrap().access = request.access;
+    project.save();
+    Json(request.access)
+}
+
+/// Switch the project to a conversation it already had. The transcript route
+/// reads whichever session is active, so the UI reloads from there.
+async fn select_session(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Response {
+    let project = app.current();
+    let mut inner = project.inner.lock().unwrap();
+    if inner.running {
+        return (
+            StatusCode::CONFLICT,
+            "an agent is still running; wait for it to finish",
+        )
+            .into_response();
+    }
+    if !inner.sessions.iter().any(|session| session.id == id) {
+        return (StatusCode::NOT_FOUND, "no such session").into_response();
+    }
+    inner.session = Some(id);
+    inner.stream.clear();
+    inner.stderr.clear();
+    inner.error = None;
+    inner.turn += 1;
+    drop(inner);
+    project.save();
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn new_session(State(app): State<Arc<App>>) -> Response {
+    let project = app.current();
+    {
+        let mut inner = project.inner.lock().unwrap();
+        if inner.running {
+            return (
+                StatusCode::CONFLICT,
+                "an agent is still running; wait for it to finish",
+            )
+                .into_response();
+        }
+        inner.session = None;
+        inner.stream.clear();
+        inner.stderr.clear();
+        inner.error = None;
+        inner.turn += 1;
+    }
+    project.save();
+    StatusCode::OK.into_response()
+}
+
+async fn list_artifacts(State(app): State<Arc<App>>) -> Json<Vec<artifacts::Artifact>> {
+    Json(artifacts::list(&app.current().artifacts))
+}
+
+async fn artifact_source(State(app): State<Arc<App>>, UrlPath(name): UrlPath<String>) -> Response {
+    if !valid_name(&name) {
+        return (StatusCode::BAD_REQUEST, "bad artifact name").into_response();
+    }
+    let script = app.current().artifacts.join(&name).join("run.py");
+    match tokio::fs::read_to_string(&script).await {
+        Ok(source) => (
+            [
+                (CONTENT_TYPE, "text/plain; charset=utf-8"),
+                (CACHE_CONTROL, NO_STORE),
+            ],
+            source,
+        )
+            .into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "no run.py in this artifact").into_response(),
+    }
+}
+
+async fn artifact_file(
+    State(app): State<Arc<App>>,
+    UrlPath((name, path)): UrlPath<(String, String)>,
+) -> Response {
+    if !valid_name(&name) {
+        return (StatusCode::BAD_REQUEST, "bad artifact name").into_response();
+    }
+    let root = app.current().artifacts.join(&name).join("outputs");
+    let Some(target) = safe_join(&root, &path) else {
+        return (StatusCode::BAD_REQUEST, "bad path").into_response();
+    };
+    let size = match tokio::fs::metadata(&target).await {
+        Ok(meta) if meta.is_file() => meta.len(),
+        _ => return (StatusCode::NOT_FOUND, "no such output").into_response(),
+    };
+    if size > MAX_SERVED_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "output is too large to serve",
+        )
+            .into_response();
+    }
+    match tokio::fs::read(&target).await {
+        Ok(bytes) => (
+            [
+                (CONTENT_TYPE, artifacts::content_type(&target)),
+                (CACHE_CONTROL, NO_STORE),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "no such output").into_response(),
+    }
+}
+
+async fn regenerate(State(app): State<Arc<App>>, UrlPath(name): UrlPath<String>) -> Response {
+    if !valid_name(&name) {
+        return (StatusCode::BAD_REQUEST, "bad artifact name").into_response();
+    }
+    match artifacts::regenerate(app.current(), name).await {
+        Ok(output) => Json(output).into_response(),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")).into_response(),
+    }
+}
+
+/// One provider in the settings dialog.
+#[derive(Serialize)]
+struct ProviderView {
+    name: String,
+    /// True for an entry the scientist defined in zerostack's `config.toml`.
+    custom: bool,
+    env_var: Option<String>,
+    base_url: Option<String>,
+    needs_key: bool,
+    /// A key is stored in the daemon, or the env var it reads is already set.
+    has_key: bool,
+    /// The key came from this UI rather than the environment.
+    stored_key: bool,
+}
+
+#[derive(Serialize)]
+struct ProvidersView {
+    /// What a turn will ask: the daemon's choice, else zerostack's own config.
+    active: String,
+    model: String,
+    /// True while the daemon overrides zerostack's config file.
+    overridden: bool,
+    config_file: Option<String>,
+    providers: Vec<ProviderView>,
+}
+
+/// Everything the settings dialog shows, keys reduced to "set or not".
+fn providers_view(app: &App) -> ProvidersView {
+    let config = providers::read_config();
+    let settings = app.providers.lock().unwrap().clone();
+    let list = providers::providers(&config)
+        .into_iter()
+        .map(|provider| {
+            let env_set = provider
+                .env_var
+                .as_deref()
+                .is_some_and(|var| std::env::var_os(var).is_some_and(|value| !value.is_empty()));
+            let stored = settings
+                .keys
+                .get(&provider.name)
+                .is_some_and(|key| !key.is_empty());
+            ProviderView {
+                name: provider.name,
+                custom: provider.custom,
+                env_var: provider.env_var,
+                base_url: provider.base_url,
+                needs_key: provider.needs_key,
+                has_key: env_set || stored,
+                stored_key: stored,
+            }
+        })
+        .collect();
+    let overridden = settings.provider.is_some() || settings.model.is_some();
+    ProvidersView {
+        active: settings
+            .provider
+            .clone()
+            .or_else(|| config.provider.clone())
+            .unwrap_or_default(),
+        model: settings
+            .model
+            .clone()
+            .or_else(|| config.model.clone())
+            .unwrap_or_default(),
+        overridden,
+        config_file: providers::config_path().map(|path| path.display().to_string()),
+        providers: list,
+    }
+}
+
+async fn list_providers(State(app): State<Arc<App>>) -> Json<ProvidersView> {
+    Json(providers_view(&app))
+}
+
+#[derive(Deserialize)]
+struct ActiveProviderRequest {
+    /// Empty hands the choice back to zerostack's config.
+    provider: String,
+    model: String,
+}
+
+async fn set_provider(
+    State(app): State<Arc<App>>,
+    Json(request): Json<ActiveProviderRequest>,
+) -> Response {
+    let provider = request.provider.trim().to_string();
+    if !provider.is_empty()
+        && !providers::providers(&providers::read_config())
+            .iter()
+            .any(|candidate| candidate.name == provider)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            format!("unknown provider {provider:?}"),
+        )
+            .into_response();
+    }
+    {
+        let mut settings = app.providers.lock().unwrap();
+        settings.provider = (!provider.is_empty()).then_some(provider);
+        let model = request.model.trim().to_string();
+        settings.model = (!model.is_empty()).then_some(model);
+    }
+    saved(app)
+}
+
+#[derive(Deserialize)]
+struct KeyRequest {
+    key: String,
+}
+
+async fn set_key(
+    State(app): State<Arc<App>>,
+    UrlPath(name): UrlPath<String>,
+    Json(request): Json<KeyRequest>,
+) -> Response {
+    if !known_provider(&name) {
+        return (
+            StatusCode::BAD_REQUEST,
+            format!("unknown provider {name:?}"),
+        )
+            .into_response();
+    }
+    let key = request.key.trim().to_string();
+    {
+        let mut settings = app.providers.lock().unwrap();
+        if key.is_empty() {
+            settings.keys.remove(&name);
+        } else {
+            settings.keys.insert(name, key);
+        }
+    }
+    saved(app)
+}
+
+async fn clear_key(State(app): State<Arc<App>>, UrlPath(name): UrlPath<String>) -> Response {
+    if !known_provider(&name) {
+        return (
+            StatusCode::BAD_REQUEST,
+            format!("unknown provider {name:?}"),
+        )
+            .into_response();
+    }
+    app.providers.lock().unwrap().keys.remove(&name);
+    saved(app)
+}
+
+fn known_provider(name: &str) -> bool {
+    providers::providers(&providers::read_config())
+        .iter()
+        .any(|provider| provider.name == name)
+}
+
+/// Persist the settings and hand back what the dialog should now show.
+fn saved(app: Arc<App>) -> Response {
+    match app.save_providers() {
+        Ok(()) => Json(providers_view(&app)).into_response(),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("saving provider settings: {error:#}"),
+        )
+            .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+
+    #[test]
+    fn kinds_are_stable_wire_names() {
+        let kind = crate::artifacts::Kind::Image;
+        assert_eq!(serde_json::to_string(&kind).unwrap(), "\"image\"");
+    }
+
+    /// A regenerated output keeps its URL, so it may not be cached: otherwise
+    /// the shelf shows the figure from before the last run.
+    #[tokio::test]
+    async fn artifact_outputs_are_served_no_store() {
+        let state = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let outputs = root.path().join(".artifacts/plot/outputs");
+        std::fs::create_dir_all(&outputs).unwrap();
+        std::fs::write(outputs.join("fig.png"), b"png").unwrap();
+        std::fs::write(root.path().join(".artifacts/plot/run.py"), "print(1)").unwrap();
+
+        let app = App::load(
+            zerostack_client_sdk::Binary::at("/bin/true"),
+            "python3".into(),
+            None,
+            state.path(),
+        );
+        app.add(root.path(), None).unwrap();
+
+        let response = artifact_file(
+            State(app.clone()),
+            UrlPath(("plot".into(), "fig.png".into())),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[CACHE_CONTROL], NO_STORE);
+
+        let response = artifact_source(State(app), UrlPath("plot".into())).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[CACHE_CONTROL], NO_STORE);
+    }
+
+    #[test]
+    fn the_bundle_serves_the_shell_and_404s_the_unknown() {
+        assert!(lookup("index.html").is_some());
+        assert!(lookup("").is_some(), "the root path is the shell");
+        assert!(lookup("assets/nope.js").is_none());
+        assert!(lookup("../Cargo.toml").is_none());
+    }
+
+    #[test]
+    fn asset_types_cover_what_vite_emits() {
+        assert_eq!(asset_type("index.html"), "text/html; charset=utf-8");
+        assert_eq!(
+            asset_type("assets/index-abc.js"),
+            "text/javascript; charset=utf-8"
+        );
+        assert_eq!(
+            asset_type("assets/index-abc.css"),
+            "text/css; charset=utf-8"
+        );
+        assert_eq!(asset_type("assets/geist-latin.woff2"), "font/woff2");
+        assert_eq!(asset_type("favicon.svg"), "image/svg+xml");
+        assert_eq!(asset_type("mystery"), "application/octet-stream");
+    }
+
+    #[test]
+    fn home_expansion_only_touches_a_leading_tilde_slash() {
+        let home = std::path::Path::new("/home/sci");
+        assert_eq!(
+            expand_home("~/data/run7", Some(home)),
+            PathBuf::from("/home/sci/data/run7")
+        );
+        assert_eq!(
+            expand_home("/srv/data", Some(home)),
+            PathBuf::from("/srv/data")
+        );
+        assert_eq!(expand_home("~data", Some(home)), PathBuf::from("~data"));
+        assert_eq!(expand_home("~/data", None), PathBuf::from("~/data"));
+    }
+
+    #[test]
+    fn token_matching_accepts_query_and_header() {
+        let app = App::load(
+            zerostack_client_sdk::Binary::at("/bin/true"),
+            "python3".into(),
+            Some("secret".into()),
+            std::path::Path::new("/tmp"),
+        );
+        let request = Request::builder()
+            .uri("/api/state?token=secret")
+            .body(Body::empty())
+            .unwrap();
+        assert!(super::token_ok(&app, &request));
+        let request = Request::builder()
+            .uri("/api/state?token=nope")
+            .header("x-token", "secret")
+            .body(Body::empty())
+            .unwrap();
+        assert!(super::token_ok(&app, &request));
+        let request = Request::builder()
+            .uri("/api/state")
+            .body(Body::empty())
+            .unwrap();
+        assert!(!super::token_ok(&app, &request));
+    }
+}

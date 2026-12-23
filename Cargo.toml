@@ -1,0 +1,25 @@
+[package]
+name = "sciencestack"
+version = "0.1.0"
+edition = "2024"
+description = "Local daemon and web UI that drives zerostack as a scientific workbench"
+license = "GPL-3.0-only"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "macros",
+    "process",
+    "fs",
+    "sync",
+    "time",
+    "net",
+] }
+zerostack-client-sdk = { version = "1", features = ["async"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,378 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SFMono-Regular", monospace;
+}
+
+@layer base {
+  :root {
+    --control-h: 2.5rem;
+    --row-y: 0.75rem;
+  }
+
+  body {
+    background: #fff;
+    color: var(--color-neutral-900);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background: var(--color-neutral-900);
+    color: #fff;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-neutral-900);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Shell ------------------------------------------------------------- */
+  /* Full-height operating surface: a workbench scrolls its columns, not the
+     page. Reading layouts use `.page` instead. */
+  .shell {
+    @apply flex h-dvh w-full flex-col md:flex-row;
+  }
+
+  .workbench {
+    @apply flex min-h-0 min-w-0 flex-1 flex-col px-6 py-8;
+  }
+
+  /* Sidebar ----------------------------------------------------------- */
+  /* Projects on top, the current project's sessions under them: the shape
+     every chat UI has, so switching costs no thought. */
+  .sidebar {
+    @apply flex max-h-[45vh] shrink-0 flex-col gap-4 border-b border-neutral-200 px-3 py-5 md:max-h-none md:w-64 md:border-r md:border-b-0;
+  }
+
+  .sidebar-scroll {
+    @apply flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto;
+  }
+
+  .sidebar-heading {
+    @apply flex items-center justify-between gap-2 px-2 pb-1;
+  }
+
+  .sidebar-list {
+    @apply flex flex-col gap-0.5;
+  }
+
+  .sidebar-row {
+    @apply flex items-center gap-1;
+  }
+
+  .sidebar-item {
+    @apply flex min-w-0 flex-1 items-baseline gap-2 rounded-xl px-2 py-1.5 text-left text-sm text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-900 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none;
+  }
+
+  .sidebar-item[aria-current="true"] {
+    @apply bg-neutral-100 font-medium text-neutral-900;
+  }
+
+  .sidebar-action {
+    @apply shrink-0 rounded-full px-2 py-0.5 text-xs font-medium text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none;
+  }
+
+  .workbench-grid {
+    @apply mt-6 grid min-h-0 flex-1 gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)];
+  }
+
+  .column {
+    @apply flex min-h-0 flex-col gap-3;
+  }
+
+  .column-scroll {
+    @apply min-h-0 flex-1 overflow-y-auto;
+  }
+
+  .shell-head {
+    @apply flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-neutral-200 pb-5;
+  }
+
+  /* Type -------------------------------------------------------------- */
+  .eyebrow {
+    @apply font-mono text-xs tracking-widest text-neutral-500 uppercase;
+  }
+
+  .h2 {
+    @apply text-lg font-medium tracking-tight text-neutral-900;
+  }
+
+  .hint {
+    @apply text-xs text-neutral-500;
+  }
+
+  .link-inline {
+    @apply text-neutral-900 underline decoration-neutral-300 underline-offset-4 transition hover:decoration-neutral-500;
+  }
+
+  /* Buttons ----------------------------------------------------------- */
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost,
+  .btn-danger {
+    @apply inline-flex h-(--control-h) items-center justify-center gap-2 rounded-full border px-5 text-sm font-medium whitespace-nowrap transition active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none;
+  }
+
+  .btn-primary {
+    @apply border-neutral-900 bg-neutral-900 text-white hover:bg-neutral-700;
+  }
+
+  .btn-secondary {
+    @apply border-neutral-200 bg-white text-neutral-900 hover:border-neutral-300 hover:bg-neutral-50;
+  }
+
+  .btn-ghost {
+    @apply border-transparent text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900;
+  }
+
+  .btn-danger {
+    @apply border-red-200 bg-white text-red-600 hover:bg-red-50 hover:text-red-700;
+  }
+
+  [aria-busy="true"]:is(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger)::before {
+    content: "";
+    @apply size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none;
+  }
+
+  /* Forms ------------------------------------------------------------- */
+  .form {
+    @apply flex flex-col gap-4;
+  }
+
+  .field {
+    @apply flex flex-col gap-1.5;
+  }
+
+  .label {
+    @apply text-sm font-medium text-neutral-900;
+  }
+
+  .input,
+  .select,
+  .textarea {
+    @apply w-full rounded-xl border border-neutral-200 bg-white px-3.5 text-base text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:border-neutral-900 disabled:bg-neutral-50 disabled:text-neutral-400 sm:text-sm;
+  }
+
+  .input,
+  .select {
+    @apply h-(--control-h);
+  }
+
+  .textarea {
+    @apply min-h-24 py-2.5;
+  }
+
+  :is(.input, .select, .textarea)[aria-invalid="true"] {
+    @apply border-red-600;
+  }
+
+  .form-error {
+    @apply text-[13px] text-red-600;
+  }
+
+  /* Surfaces ---------------------------------------------------------- */
+  .log {
+    @apply overflow-auto rounded-2xl border border-neutral-200 bg-neutral-950 px-4 py-3 font-mono text-[13px] leading-6 whitespace-pre-wrap text-neutral-200;
+  }
+
+  .log-danger {
+    @apply text-red-300;
+  }
+
+
+  .alert {
+    @apply rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] leading-6 text-red-700;
+  }
+
+  .code {
+    @apply rounded-md border border-neutral-200 bg-neutral-100 px-1.5 py-0.5 font-mono text-[0.85em] text-neutral-700;
+  }
+
+  /* Data -------------------------------------------------------------- */
+  .toolbar {
+    @apply flex flex-wrap items-center gap-2;
+  }
+
+  .compact {
+    --control-h: 2rem;
+    --row-y: 0.375rem;
+  }
+
+  .table-wrap {
+    @apply overflow-x-auto rounded-2xl border border-neutral-200;
+  }
+
+  .table {
+    @apply w-full text-sm tabular-nums;
+  }
+
+  .table th {
+    @apply bg-neutral-50 px-4 py-(--row-y) text-left text-xs font-medium text-neutral-500;
+  }
+
+  .table td {
+    @apply border-t border-neutral-100 px-4 py-(--row-y);
+  }
+
+  .table tbody tr:hover {
+    @apply bg-neutral-50;
+  }
+
+  .table .num {
+    @apply text-right;
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-neutral-200 px-2 py-0.5 text-xs font-medium text-neutral-700;
+  }
+
+  .badge::before {
+    content: "";
+    @apply size-1.5 rounded-full border border-current bg-current;
+  }
+
+  .badge[data-tone="idle"]::before {
+    @apply bg-transparent;
+  }
+
+  .badge[data-tone="danger"] {
+    @apply border-red-200 bg-red-50 text-red-700;
+  }
+
+  .empty {
+    @apply rounded-2xl border border-dashed border-neutral-300 px-6 py-12 text-center text-sm text-neutral-500;
+  }
+
+  .skeleton {
+    @apply animate-pulse rounded-md bg-neutral-100 motion-reduce:animate-none;
+  }
+
+  .dialog {
+    @apply m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-neutral-200 bg-white p-6 text-neutral-900 shadow-xl backdrop:bg-neutral-950/40;
+  }
+
+  .dialog-wide {
+    @apply max-w-2xl;
+  }
+
+  .provider-list {
+    @apply flex flex-col divide-y divide-neutral-100;
+  }
+
+  .provider-row {
+    @apply py-3;
+  }
+
+  /* Conversation ------------------------------------------------------ */
+  .entries {
+    @apply flex flex-col divide-y divide-neutral-100;
+  }
+
+  .entry {
+    @apply py-3;
+  }
+
+  .entry-role {
+    @apply font-mono text-xs tracking-widest text-neutral-500 uppercase;
+  }
+
+  .entry-role[data-tone="danger"] {
+    @apply text-red-600;
+  }
+
+  /* Markdown in an entry: the tags `lib/markdown.ts` emits. Nothing else
+     reaches the page, so these are the only rules an answer needs. */
+  .markdown {
+    @apply mt-1 text-[15px] leading-7 break-words text-neutral-900;
+  }
+
+  .markdown > * + * {
+    @apply mt-3;
+  }
+
+  .md-heading {
+    @apply font-medium tracking-tight text-neutral-900;
+  }
+
+  h3.md-heading {
+    @apply text-base;
+  }
+
+  h4.md-heading {
+    @apply text-[15px];
+  }
+
+  h5.md-heading,
+  h6.md-heading {
+    @apply text-sm text-neutral-700;
+  }
+
+  .md-list {
+    @apply flex flex-col gap-1 pl-5;
+  }
+
+  ul.md-list {
+    @apply list-disc;
+  }
+
+  ol.md-list {
+    @apply list-decimal;
+  }
+
+  .md-quote {
+    @apply border-l-2 border-neutral-200 pl-3 text-neutral-600;
+  }
+
+  .md-rule {
+    @apply border-neutral-200;
+  }
+
+  .md-code {
+    @apply text-xs;
+  }
+
+  .md-table {
+    @apply text-[13px];
+  }
+
+  .entry-quiet {
+    @apply text-[13px] leading-6 break-words whitespace-pre-wrap text-neutral-600;
+  }
+
+  .entry-error {
+    @apply mt-1 text-[13px] leading-6 break-words whitespace-pre-wrap text-red-600;
+  }
+
+  .tool-summary {
+    @apply cursor-pointer font-mono text-xs text-neutral-500 transition select-none hover:text-neutral-900;
+  }
+
+  .tool-log {
+    @apply mt-2 max-h-72;
+  }
+
+  .composer {
+    @apply flex flex-col gap-2 border-t border-neutral-200 pt-4 sm:flex-row sm:items-end;
+  }
+
+  .composer-input {
+    @apply h-16 resize-none;
+  }
+
+  /* Shelf ------------------------------------------------------------- */
+  .artifact {
+    @apply rounded-2xl border border-neutral-200 p-5;
+  }
+
+  .artifact-name {
+    @apply font-mono text-sm font-medium text-neutral-900;
+  }
+
+  .output-image {
+    @apply mt-3 block w-full rounded-xl border border-neutral-200 bg-white;
+  }
+}
