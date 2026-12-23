@@ -7,9 +7,10 @@
     daemon: StateView | null;
     transcript: TranscriptView | null;
     onsend: (text: string) => Promise<void>;
+    oncollapse: () => void;
   }
 
-  let { daemon, transcript, onsend }: Props = $props();
+  let { daemon, transcript, onsend, oncollapse }: Props = $props();
 
   let text = $state("");
   let sending = $state(false);
@@ -52,11 +53,18 @@
 </script>
 
 <section class="column" aria-labelledby="conversation-heading">
-  <div class="flex items-baseline justify-between gap-3">
-    <h2 id="conversation-heading" class="h2">Conversation</h2>
-    {#if meta.length > 0}
-      <p class="hint tabular-nums">{meta.join(" · ")}</p>
-    {/if}
+  <div class="flex items-center justify-between gap-3">
+    <div class="flex min-w-0 items-baseline gap-3">
+      <h2 id="conversation-heading" class="h2">Conversation</h2>
+      {#if meta.length > 0}
+        <p class="hint truncate tabular-nums">{meta.join(" · ")}</p>
+      {/if}
+    </div>
+    <button type="button" class="icon-btn" aria-label="Collapse the conversation" onclick={oncollapse}>
+      <svg viewBox="0 0 16 16" class="size-4" fill="none" stroke="currentColor" stroke-width="1.6">
+        <path d="M9.5 3l-5 5 5 5" />
+      </svg>
+    </button>
   </div>
 
   <div class="column-scroll" bind:this={box}>
@@ -125,6 +133,7 @@
     <textarea
       id="prompt"
       class="textarea composer-input"
+      rows="1"
       bind:value={text}
       placeholder="Ask for an analysis, a figure, a table…  (Ctrl+Enter to send)"
       onkeydown={keydown}

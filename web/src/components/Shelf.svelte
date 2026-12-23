@@ -10,9 +10,10 @@
     artifacts: Artifact[] | null;
     error: string | null;
     onreload: () => Promise<void>;
+    oncollapse: () => void;
   }
 
-  let { project, artifacts, error, onreload }: Props = $props();
+  let { project, artifacts, error, onreload, oncollapse }: Props = $props();
 
   interface Log {
     ok: boolean;
@@ -67,11 +68,18 @@
 </script>
 
 <section class="column" aria-labelledby="shelf-heading">
-  <div class="flex items-baseline justify-between gap-3">
-    <h2 id="shelf-heading" class="h2">Shelf</h2>
-    {#if artifacts !== null && artifacts.length > 0}
-      <p class="hint tabular-nums">{artifacts.length} artifacts</p>
-    {/if}
+  <div class="flex items-center justify-between gap-3">
+    <div class="flex min-w-0 items-baseline gap-3">
+      <h2 id="shelf-heading" class="h2">Shelf</h2>
+      {#if artifacts !== null && artifacts.length > 0}
+        <p class="hint tabular-nums">{artifacts.length} artifacts</p>
+      {/if}
+    </div>
+    <button type="button" class="icon-btn" aria-label="Collapse the shelf" onclick={oncollapse}>
+      <svg viewBox="0 0 16 16" class="size-4" fill="none" stroke="currentColor" stroke-width="1.6">
+        <path d="M6.5 3l5 5-5 5" />
+      </svg>
+    </button>
   </div>
 
   <div class="column-scroll flex flex-col gap-3">

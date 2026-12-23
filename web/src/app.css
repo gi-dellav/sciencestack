@@ -1,51 +1,108 @@
 @import "tailwindcss";
 
+/* Tokens. Light is the default; `:root[data-theme="dark"]` in `@layer base`
+   swaps every one of them, so a component never names a raw colour. */
 @theme {
   --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SFMono-Regular", monospace;
+
+  --color-canvas: #ffffff;
+  --color-surface: #ffffff;
+  --color-well: #f7f7f8;
+  --color-well-strong: #eeeef0;
+  --color-fg: #0b0b0d;
+  --color-fg-soft: #3f3f46;
+  --color-fg-muted: #71717a;
+  --color-fg-faint: #a1a1aa;
+  --color-line: #e4e4e7;
+  --color-line-soft: #f1f1f3;
+  --color-primary: #18181b;
+  --color-primary-fg: #ffffff;
+  --color-primary-hover: #3f3f46;
+  --color-danger: #dc2626;
+  --color-danger-bg: #fef2f2;
+  --color-danger-line: #fecaca;
+  --color-code: #18181b;
+  --color-code-fg: #e4e4e7;
+  --color-code-danger: #fca5a5;
+
+  --radius-control: 0.5rem;
+  --radius-box: 0.75rem;
 }
 
 @layer base {
   :root {
-    --control-h: 2.5rem;
-    --row-y: 0.75rem;
+    --control-h: 2.25rem;
+    --row-y: 0.625rem;
+    /* Share of the workbench columns the conversation takes. */
+    --split: 0.55;
+    /* Only for things that float: the settings dialog. */
+    --shadow-float: 0 16px 40px -12px rgb(9 9 11 / 0.24), 0 2px 8px -2px rgb(9 9 11 / 0.1);
+    color-scheme: light;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --color-canvas: #0a0a0b;
+    --color-surface: #131316;
+    --color-well: #17171a;
+    --color-well-strong: #212127;
+    --color-fg: #f4f4f5;
+    --color-fg-soft: #cbcbd4;
+    --color-fg-muted: #8f8f9a;
+    --color-fg-faint: #5d5d68;
+    --color-line: #26262c;
+    --color-line-soft: #1c1c21;
+    --color-primary: #f4f4f5;
+    --color-primary-fg: #0a0a0b;
+    --color-primary-hover: #d4d4d8;
+    --color-danger: #f87171;
+    --color-danger-bg: #2a1416;
+    --color-danger-line: #4a2126;
+    --color-code: #0e0e11;
+    --color-code-fg: #dcdce3;
+    --color-code-danger: #fca5a5;
+    --shadow-float: 0 16px 40px -12px rgb(0 0 0 / 0.6), 0 2px 8px -2px rgb(0 0 0 / 0.4);
   }
 
   body {
-    background: #fff;
-    color: var(--color-neutral-900);
+    background: var(--color-canvas);
+    color: var(--color-fg);
     font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
 
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line) transparent;
+  }
+
   ::selection {
-    background: var(--color-neutral-900);
-    color: #fff;
+    background: var(--color-fg);
+    color: var(--color-canvas);
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-neutral-900);
+    outline: 2px solid var(--color-fg);
     outline-offset: 2px;
   }
 }
 
 @layer components {
   /* Shell ------------------------------------------------------------- */
-  /* Full-height operating surface: a workbench scrolls its columns, not the
-     page. Reading layouts use `.page` instead. */
   .shell {
     @apply flex h-dvh w-full flex-col md:flex-row;
   }
 
   .workbench {
-    @apply flex min-h-0 min-w-0 flex-1 flex-col px-6 py-8;
+    @apply flex min-h-0 min-w-0 flex-1 flex-col px-5 py-5;
   }
 
   /* Sidebar ----------------------------------------------------------- */
-  /* Projects on top, the current project's sessions under them: the shape
-     every chat UI has, so switching costs no thought. */
   .sidebar {
-    @apply flex max-h-[45vh] shrink-0 flex-col gap-4 border-b border-neutral-200 px-3 py-5 md:max-h-none md:w-64 md:border-r md:border-b-0;
+    @apply flex max-h-[45vh] shrink-0 flex-col gap-4 border-b border-line bg-well px-3 py-4 md:max-h-none md:w-60 md:border-r md:border-b-0;
   }
 
   .sidebar-scroll {
@@ -57,7 +114,7 @@
   }
 
   .sidebar-list {
-    @apply flex flex-col gap-0.5;
+    @apply flex flex-col gap-px;
   }
 
   .sidebar-row {
@@ -65,23 +122,71 @@
   }
 
   .sidebar-item {
-    @apply flex min-w-0 flex-1 items-baseline gap-2 rounded-xl px-2 py-1.5 text-left text-sm text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-900 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none;
+    @apply flex min-w-0 flex-1 items-baseline gap-2 rounded-control px-2 py-1.5 text-left text-sm text-fg-muted transition hover:bg-well-strong hover:text-fg disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none;
   }
 
   .sidebar-item[aria-current="true"] {
-    @apply bg-neutral-100 font-medium text-neutral-900;
+    @apply bg-well-strong font-medium text-fg;
   }
 
   .sidebar-action {
-    @apply shrink-0 rounded-full px-2 py-0.5 text-xs font-medium text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none;
+    @apply shrink-0 rounded-control px-2 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-well-strong hover:text-fg disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none;
   }
 
+  /* Workbench columns ------------------------------------------------ */
+  /* Conversation and shelf side by side, divided by a draggable hairline.
+     Each pane grows in proportion to `--split`; below `md` they stack. */
   .workbench-grid {
-    @apply mt-6 grid min-h-0 flex-1 gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)];
+    @apply mt-4 flex min-h-0 flex-1;
+  }
+
+  /* Percentage bases, not grow factors: a lone pane (the other collapsed)
+     then still fills the row, because its grow takes all the free space. */
+  .pane {
+    @apply flex min-h-0 min-w-0 grow shrink flex-col;
+  }
+
+  .pane-chat {
+    @apply pr-4;
+    flex-basis: calc(var(--split) * 100%);
+  }
+
+  .pane-shelf {
+    @apply pl-4;
+    flex-basis: calc((1 - var(--split)) * 100%);
+  }
+
+  .splitter {
+    @apply relative w-px shrink-0 cursor-col-resize bg-line transition-colors hover:bg-fg-faint;
+  }
+
+  /* A 1px line with a 12px grab area around it. */
+  .splitter::after {
+    content: "";
+    @apply absolute inset-y-0 -inset-x-1.5;
+  }
+
+  .splitter[data-dragging="true"] {
+    @apply bg-fg-muted;
+  }
+
+  /* Nothing under the pointer should be selecting text mid-drag. */
+  .workbench-grid[data-dragging="true"] {
+    @apply cursor-col-resize select-none;
+  }
+
+  /* A collapsed pane leaves this rail behind: the way back. */
+  .rail {
+    @apply flex w-9 shrink-0 flex-col items-center justify-start gap-3 rounded-box border border-line bg-well py-3 text-fg-muted transition hover:bg-well-strong hover:text-fg;
+  }
+
+  .rail-label {
+    @apply text-xs font-medium tracking-wide;
+    writing-mode: vertical-rl;
   }
 
   .column {
-    @apply flex min-h-0 flex-col gap-3;
+    @apply flex min-h-0 flex-1 flex-col gap-3;
   }
 
   .column-scroll {
@@ -89,24 +194,24 @@
   }
 
   .shell-head {
-    @apply flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-neutral-200 pb-5;
+    @apply flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-line pb-4;
   }
 
   /* Type -------------------------------------------------------------- */
   .eyebrow {
-    @apply font-mono text-xs tracking-widest text-neutral-500 uppercase;
+    @apply font-mono text-[11px] tracking-widest text-fg-muted uppercase;
   }
 
   .h2 {
-    @apply text-lg font-medium tracking-tight text-neutral-900;
+    @apply text-[15px] font-semibold tracking-tight text-fg;
   }
 
   .hint {
-    @apply text-xs text-neutral-500;
+    @apply text-xs text-fg-muted;
   }
 
   .link-inline {
-    @apply text-neutral-900 underline decoration-neutral-300 underline-offset-4 transition hover:decoration-neutral-500;
+    @apply text-fg underline decoration-line underline-offset-4 transition hover:decoration-fg-muted;
   }
 
   /* Buttons ----------------------------------------------------------- */
@@ -114,23 +219,23 @@
   .btn-secondary,
   .btn-ghost,
   .btn-danger {
-    @apply inline-flex h-(--control-h) items-center justify-center gap-2 rounded-full border px-5 text-sm font-medium whitespace-nowrap transition active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none;
+    @apply inline-flex h-(--control-h) items-center justify-center gap-2 rounded-control border px-3.5 text-[13px] font-medium whitespace-nowrap transition active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none;
   }
 
   .btn-primary {
-    @apply border-neutral-900 bg-neutral-900 text-white hover:bg-neutral-700;
+    @apply border-primary bg-primary text-primary-fg hover:bg-primary-hover;
   }
 
   .btn-secondary {
-    @apply border-neutral-200 bg-white text-neutral-900 hover:border-neutral-300 hover:bg-neutral-50;
+    @apply border-line bg-surface text-fg hover:bg-well;
   }
 
   .btn-ghost {
-    @apply border-transparent text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900;
+    @apply border-transparent text-fg-muted hover:bg-well hover:text-fg;
   }
 
   .btn-danger {
-    @apply border-red-200 bg-white text-red-600 hover:bg-red-50 hover:text-red-700;
+    @apply border-danger-line bg-surface text-danger hover:bg-danger-bg;
   }
 
   [aria-busy="true"]:is(.btn-primary, .btn-secondary, .btn-ghost, .btn-danger)::before {
@@ -138,9 +243,13 @@
     @apply size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none;
   }
 
+  .icon-btn {
+    @apply inline-flex size-7 shrink-0 items-center justify-center rounded-control border border-transparent text-fg-muted transition hover:bg-well hover:text-fg disabled:pointer-events-none disabled:opacity-40 motion-reduce:transition-none;
+  }
+
   /* Forms ------------------------------------------------------------- */
   .form {
-    @apply flex flex-col gap-4;
+    @apply flex flex-col gap-3;
   }
 
   .field {
@@ -148,13 +257,13 @@
   }
 
   .label {
-    @apply text-sm font-medium text-neutral-900;
+    @apply text-[13px] font-medium text-fg;
   }
 
   .input,
   .select,
   .textarea {
-    @apply w-full rounded-xl border border-neutral-200 bg-white px-3.5 text-base text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:border-neutral-900 disabled:bg-neutral-50 disabled:text-neutral-400 sm:text-sm;
+    @apply w-full rounded-control border border-line bg-surface px-3 text-base text-fg placeholder:text-fg-faint hover:border-fg-faint focus:border-fg-muted disabled:bg-well disabled:text-fg-faint sm:text-[13px];
   }
 
   .input,
@@ -163,33 +272,32 @@
   }
 
   .textarea {
-    @apply min-h-24 py-2.5;
+    @apply min-h-16 py-2;
   }
 
   :is(.input, .select, .textarea)[aria-invalid="true"] {
-    @apply border-red-600;
+    @apply border-danger;
   }
 
   .form-error {
-    @apply text-[13px] text-red-600;
+    @apply text-[13px] text-danger;
   }
 
   /* Surfaces ---------------------------------------------------------- */
   .log {
-    @apply overflow-auto rounded-2xl border border-neutral-200 bg-neutral-950 px-4 py-3 font-mono text-[13px] leading-6 whitespace-pre-wrap text-neutral-200;
+    @apply overflow-auto rounded-box border border-line bg-code px-3 py-2 font-mono text-xs leading-5 whitespace-pre-wrap text-code-fg;
   }
 
   .log-danger {
-    @apply text-red-300;
+    @apply text-code-danger;
   }
 
-
   .alert {
-    @apply rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] leading-6 text-red-700;
+    @apply rounded-box border border-danger-line bg-danger-bg px-3 py-2 text-[13px] leading-6 text-danger;
   }
 
   .code {
-    @apply rounded-md border border-neutral-200 bg-neutral-100 px-1.5 py-0.5 font-mono text-[0.85em] text-neutral-700;
+    @apply rounded border border-line bg-well px-1.5 py-0.5 font-mono text-[0.85em] text-fg-soft;
   }
 
   /* Data -------------------------------------------------------------- */
@@ -198,28 +306,28 @@
   }
 
   .compact {
-    --control-h: 2rem;
+    --control-h: 1.875rem;
     --row-y: 0.375rem;
   }
 
   .table-wrap {
-    @apply overflow-x-auto rounded-2xl border border-neutral-200;
+    @apply overflow-x-auto rounded-box border border-line;
   }
 
   .table {
-    @apply w-full text-sm tabular-nums;
+    @apply w-full text-[13px] tabular-nums;
   }
 
   .table th {
-    @apply bg-neutral-50 px-4 py-(--row-y) text-left text-xs font-medium text-neutral-500;
+    @apply bg-well px-3 py-(--row-y) text-left text-[11px] font-medium tracking-wide text-fg-muted uppercase;
   }
 
   .table td {
-    @apply border-t border-neutral-100 px-4 py-(--row-y);
+    @apply border-t border-line-soft px-3 py-(--row-y);
   }
 
   .table tbody tr:hover {
-    @apply bg-neutral-50;
+    @apply bg-well;
   }
 
   .table .num {
@@ -227,7 +335,7 @@
   }
 
   .badge {
-    @apply inline-flex items-center gap-1.5 rounded-full border border-neutral-200 px-2 py-0.5 text-xs font-medium text-neutral-700;
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-fg-soft;
   }
 
   .badge::before {
@@ -240,19 +348,20 @@
   }
 
   .badge[data-tone="danger"] {
-    @apply border-red-200 bg-red-50 text-red-700;
+    @apply border-danger-line bg-danger-bg text-danger;
   }
 
   .empty {
-    @apply rounded-2xl border border-dashed border-neutral-300 px-6 py-12 text-center text-sm text-neutral-500;
+    @apply rounded-box border border-dashed border-line px-6 py-10 text-center text-[13px] text-fg-muted;
   }
 
   .skeleton {
-    @apply animate-pulse rounded-md bg-neutral-100 motion-reduce:animate-none;
+    @apply animate-pulse rounded-control bg-well motion-reduce:animate-none;
   }
 
   .dialog {
-    @apply m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-neutral-200 bg-white p-6 text-neutral-900 shadow-xl backdrop:bg-neutral-950/40;
+    @apply m-auto w-[calc(100%-2rem)] max-w-md rounded-box border border-line bg-surface p-5 text-fg backdrop:bg-black/50;
+    box-shadow: var(--shadow-float);
   }
 
   .dialog-wide {
@@ -260,7 +369,7 @@
   }
 
   .provider-list {
-    @apply flex flex-col divide-y divide-neutral-100;
+    @apply flex flex-col divide-y divide-line-soft;
   }
 
   .provider-row {
@@ -269,46 +378,45 @@
 
   /* Conversation ------------------------------------------------------ */
   .entries {
-    @apply flex flex-col divide-y divide-neutral-100;
+    @apply flex flex-col divide-y divide-line-soft;
   }
 
   .entry {
-    @apply py-3;
+    @apply py-2.5;
   }
 
   .entry-role {
-    @apply font-mono text-xs tracking-widest text-neutral-500 uppercase;
+    @apply font-mono text-[11px] tracking-widest text-fg-muted uppercase;
   }
 
   .entry-role[data-tone="danger"] {
-    @apply text-red-600;
+    @apply text-danger;
   }
 
-  /* Markdown in an entry: the tags `lib/markdown.ts` emits. Nothing else
-     reaches the page, so these are the only rules an answer needs. */
+  /* Markdown in an entry: the tags `lib/markdown.ts` emits. */
   .markdown {
-    @apply mt-1 text-[15px] leading-7 break-words text-neutral-900;
+    @apply mt-1 text-[14px] leading-6 break-words text-fg;
   }
 
   .markdown > * + * {
-    @apply mt-3;
+    @apply mt-2.5;
   }
 
   .md-heading {
-    @apply font-medium tracking-tight text-neutral-900;
+    @apply font-semibold tracking-tight text-fg;
   }
 
   h3.md-heading {
-    @apply text-base;
+    @apply text-[15px];
   }
 
   h4.md-heading {
-    @apply text-[15px];
+    @apply text-[14px];
   }
 
   h5.md-heading,
   h6.md-heading {
-    @apply text-sm text-neutral-700;
+    @apply text-[13px] text-fg-soft;
   }
 
   .md-list {
@@ -324,11 +432,11 @@
   }
 
   .md-quote {
-    @apply border-l-2 border-neutral-200 pl-3 text-neutral-600;
+    @apply border-l-2 border-line pl-3 text-fg-muted;
   }
 
   .md-rule {
-    @apply border-neutral-200;
+    @apply border-line;
   }
 
   .md-code {
@@ -336,19 +444,19 @@
   }
 
   .md-table {
-    @apply text-[13px];
+    @apply text-xs;
   }
 
   .entry-quiet {
-    @apply text-[13px] leading-6 break-words whitespace-pre-wrap text-neutral-600;
+    @apply text-[13px] leading-6 break-words whitespace-pre-wrap text-fg-muted;
   }
 
   .entry-error {
-    @apply mt-1 text-[13px] leading-6 break-words whitespace-pre-wrap text-red-600;
+    @apply mt-1 text-[13px] leading-6 break-words whitespace-pre-wrap text-danger;
   }
 
   .tool-summary {
-    @apply cursor-pointer font-mono text-xs text-neutral-500 transition select-none hover:text-neutral-900;
+    @apply cursor-pointer font-mono text-[11px] text-fg-muted transition select-none hover:text-fg;
   }
 
   .tool-log {
@@ -356,23 +464,45 @@
   }
 
   .composer {
-    @apply flex flex-col gap-2 border-t border-neutral-200 pt-4 sm:flex-row sm:items-end;
+    @apply flex items-end gap-2 border-t border-line pt-3;
   }
 
   .composer-input {
-    @apply h-16 resize-none;
+    @apply h-9 min-h-9 py-1.5;
   }
 
   /* Shelf ------------------------------------------------------------- */
   .artifact {
-    @apply rounded-2xl border border-neutral-200 p-5;
+    @apply rounded-box border border-line bg-surface p-4;
   }
 
   .artifact-name {
-    @apply font-mono text-sm font-medium text-neutral-900;
+    @apply font-mono text-[13px] font-medium text-fg;
   }
 
   .output-image {
-    @apply mt-3 block w-full rounded-xl border border-neutral-200 bg-white;
+    @apply mt-3 block w-full rounded-control border border-line bg-well;
+  }
+}
+
+/* Below `md` the panes stack: the divider is gone, so the split and the
+   rails are too. */
+@media (max-width: 47.99rem) {
+  .workbench-grid {
+    @apply flex-col gap-6;
+  }
+
+  .pane-chat,
+  .pane-shelf {
+    @apply pr-0 pl-0;
+    flex-basis: 0;
+  }
+
+  .rail {
+    @apply w-full flex-row justify-start gap-2 py-2;
+  }
+
+  .rail-label {
+    writing-mode: horizontal-tb;
   }
 }

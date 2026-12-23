@@ -3,10 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0a0a0b" media="(prefers-color-scheme: dark)" />
     <meta name="description" content="sciencestack — a local workbench that drives zerostack." />
     <title>sciencestack</title>
+    <script>
+      // Set before first paint so a dark window never flashes white.
+      try {
+        var stored = localStorage.getItem("sciencestack.theme");
+        var dark = stored === null ? matchMedia("(prefers-color-scheme: dark)").matches : stored === "dark";
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      } catch (error) {
+        document.documentElement.dataset.theme = "light";
+      }
+    </script>
   </head>
   <body>
     <div id="app"></div>

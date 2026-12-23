@@ -129,7 +129,7 @@
       {#each view.providers as item (item.name)}
         <li class="provider-row">
           <div class="flex flex-wrap items-baseline gap-2">
-            <span class="font-mono text-sm text-neutral-900">{item.name}</span>
+            <span class="font-mono text-[13px] text-fg">{item.name}</span>
             {#if item.custom}
               <span class="badge" data-tone="idle">custom</span>
             {/if}

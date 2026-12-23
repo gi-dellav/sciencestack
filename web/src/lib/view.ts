@@ -46,3 +46,14 @@ export function formatBytes(size: number): string {
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10240 ? 1 : 0)} kB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/** Keeps a column drag inside the range where both panes stay readable. */
+export function clampSplit(fraction: number): number {
+  if (!Number.isFinite(fraction)) return 0.55;
+  return Math.min(0.75, Math.max(0.25, fraction));
+}
+
+/** Jump the divider by `delta` of the workbench width; `unit` is the step. */
+export function nudgeSplit(fraction: number, delta: number): number {
+  return clampSplit(fraction + delta);
+}

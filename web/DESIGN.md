@@ -1,16 +1,17 @@
 # DESIGN.md — Design System
 
-Imported from [`gi-dellav/svelte-clean-template`](https://github.com/gi-dellav/svelte-clean-template).
 `web/src/app.css` is the source of truth for what ships; this file defines the system
 agents should reuse and extend.
 
-**Direction:** quiet, precise, fast to scan.
+**Direction:** quiet, precise, fast to scan. Professional tools, not a demo.
 
-1. **One dark action per view.** Everything else is outlined or text.
+1. **One accent per view.** Everything else is outlined or text.
 2. **Hairlines, not shadows.** Shadows are only for things that float (dialog).
 3. **State is always visible.** Hover, focus, disabled, busy and invalid are part of a
    component, not polish.
 4. **Density follows the task.** Airy for reading, compact for operating.
+5. **Never name a raw colour.** Components use the tokens below, so light and dark are
+   one stylesheet.
 
 ## 1. Foundations
 
@@ -18,47 +19,56 @@ agents should reuse and extend.
   transcript's Markdown goes through `src/lib/markdown.ts`, which emits only the few tags the
   `.md-*` rules below style.)
 - **Fonts** (`@theme` in `app.css`, loaded via Fontsource in `src/main.ts`):
-  - `--font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, …`
-  - `--font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, …`
-- **Base:** background `#fff`, text `neutral-900`, antialiased. Selection is neutral-900
-  with white text.
-- **Palette:** white + Tailwind `neutral-*`. Red for danger and errors only. No brand
-  color, no dark mode.
+  `--font-sans` is Geist Variable, `--font-mono` is Geist Mono Variable. Base type is 14px.
+- **Palette:** a neutral greyscale plus red for danger. No brand colour, no success/warning.
+- **Dark mode:** every colour lives in a `--color-*` token declared once in `@theme`
+  (light) and overridden in `:root[data-theme="dark"]` (`@layer base`). Utilities such as
+  `bg-well` or `border-line` read the token, so both themes are automatic. The theme is
+  resolved before first paint by the inline script in `index.html`
+  (`localStorage["sciencestack.theme"]`, else the OS), and toggled from the shell head.
+  `lib/theme.ts` holds the pure `resolveTheme`/`opposite` helpers.
 
 ### Color roles
 
-| Role | Value |
+| Token | Role |
 |---|---|
-| Text | `neutral-900` |
-| Secondary text, hints, labels, tool summaries | `neutral-500` (`neutral-600` on `neutral-100`) |
-| Placeholder, disabled, decoration | `neutral-400` — never for text people must read |
-| Borders | `neutral-200`; `neutral-100` for row dividers |
-| Wells and hover | `neutral-50` / `neutral-100` |
-| Code and log surface | `neutral-950` (`neutral-200` text, `red-300` for failures) |
-| Danger | `red-600`; `red-700` on `red-50` |
+| `canvas` | Page background |
+| `surface` | Cards, inputs, dialog |
+| `well` / `well-strong` | Sidebar, table heads, hover / active rows |
+| `fg` | Text people read |
+| `fg-soft` | Secondary prose, inline code |
+| `fg-muted` | Hints, labels, tool summaries, icons |
+| `fg-faint` | Placeholders, disabled — never for text people must read |
+| `line` / `line-soft` | Borders / row dividers |
+| `primary`, `primary-fg`, `primary-hover` | The one accent: primary button |
+| `danger`, `danger-bg`, `danger-line` | Errors, destructive actions |
+| `code`, `code-fg`, `code-danger` | Log and code surfaces (dark in both themes) |
 
 ### Shape, size, motion
 
 | Aspect | Rule |
 |---|---|
-| Radius | Pill: buttons, badges. `xl`: form controls. `2xl`: containers, logs. |
-| Control height | `--control-h`: 40px, or 32px inside `.compact`. |
-| Spacing | 4px grid. 8–16px within a group, 24px between groups. |
-| Focus | 2px `neutral-900` outline, 2px offset, via `:focus-visible`. |
-| Motion | 150ms color and press transitions. No entrance animations. Respect reduced motion. |
+| Radius | `--radius-control` (8px): buttons, inputs, nav items. `--radius-box` (12px): cards, logs, dialog. Pills are only for badges. |
+| Control height | `--control-h`: 36px, or 30px inside `.compact`. |
+| Spacing | 4px grid. 8–16px within a group, 20px between groups. |
+| Focus | 2px `fg` outline, 2px offset, via `:focus-visible`. |
+| Motion | 150ms colour and press transitions. No entrance animations. Respect reduced motion. |
 | Numbers | `tabular-nums` wherever values are compared or update live. |
 
 ## 2. Layout
 
 | Class | Usage |
 |---|---|
-| `.shell` | **This app's shell:** full-height (`h-dvh`) row: sidebar, then workbench. Below `md` the two stack. Upstream `.page` (reading shell) is intentionally not carried over. |
-| `.sidebar` / `.sidebar-scroll` | Left border menu: projects on top, the current project's sessions under them. `md:w-64`; caps at `45vh` when stacked. |
+| `.shell` | **This app's shell:** full-height (`h-dvh`) row: sidebar, then workbench. Below `md` the two stack. |
+| `.sidebar` / `.sidebar-scroll` | Left border menu on a `well` surface: projects on top, the current project's sessions under them. `md:w-60`; caps at `45vh` when stacked. |
 | `.sidebar-item` / `.sidebar-row` / `.sidebar-heading` / `.sidebar-action` | One row (select button plus its Forget action), the section heading with its action button. `aria-current="true"` marks the project or session on screen. |
-| `.workbench` | The main column: `px-6 py-8`, columns scroll internally, the page does not. |
-| `.workbench-grid` | The two columns under the shell head: conversation, then the shelf. |
-| `.column` / `.column-scroll` | One column and its `overflow-y-auto` body. Every column in this app is one of these. |
-| `.shell-head` | Header row: current project root, providers, access. |
+| `.workbench` | The main column: `px-5 py-5`, columns scroll internally, the page does not. |
+| `.workbench-grid` | The two panes under the shell head. Sets `--split` inline: the conversation's share of the width. |
+| `.pane` / `.pane-chat` / `.pane-shelf` | One pane. Percentage `flex-basis` plus grow, so a pane whose sibling is collapsed fills the row. |
+| `.splitter` | The draggable hairline between them: `role="separator"`, `tabindex="0"`, arrows nudge (Shift: coarse), Enter resets, double-click resets, `data-dragging` while dragged. Hidden below `md`, where the panes stack. |
+| `.rail` / `.rail-label` | What a collapsed pane leaves behind: a 36px strip (a row when stacked) that reopens it. |
+| `.column` / `.column-scroll` | What lives inside a pane and its `overflow-y-auto` body. |
+| `.shell-head` | Header row: current project root, theme toggle, providers, access. |
 | `.compact` | *On demand.* Tightens controls and table rows inside it. |
 | `.toolbar` | *On demand.* Filters and actions above data. Primary action last. |
 | `.table-wrap` + `.table` | Data lists (Markdown tables in an answer). `.num` right-aligns. |
@@ -69,14 +79,14 @@ agents should reuse and extend.
 
 | Class | Usage |
 |---|---|
-| `.eyebrow` | Mono, xs, uppercase, tracking-widest, neutral-500. Idle/running word in the head. |
-| `.h2` | lg, medium, tight. Column and page headings. |
-| `.hint` | xs neutral-500. Field labels, counts, ages, file sizes. |
+| `.eyebrow` | Mono, 11px, uppercase, tracking-widest, `fg-muted`. Idle/running word, sidebar sections. |
+| `.h2` | 15px, semibold, tight. Column and page headings. |
+| `.hint` | 12px `fg-muted`. Field labels, counts, ages, file sizes. |
 | `.link-inline` | In-text link for a file name or path. |
 | `.entry-role` | Transcript: who spoke. `data-tone="danger"` marks an error entry. |
 | `.markdown` / `.md-*` | What an answer became: `.md-paragraph`, `.md-heading`, `.md-list`, `.md-quote`, `.md-rule`, `.md-code`, `.md-table`. |
 | `.entry-quiet` / `.entry-error` | Running commentary and error prose. |
-| `.code` | Bordered inline chip. |
+| `.code` | Bordered inline chip on `well`. |
 
 Use mono only for code, IDs, timestamps, paths and file names. Use sentence case
 elsewhere. Title sizes (`.title`, `.lede`, `.body`) are not used here — a workbench has
@@ -89,17 +99,18 @@ removed with its last usage.
 
 ### Core
 
-- **`.btn-primary`** — neutral-900 pill, white text, `active:scale-[0.98]`; the only dark
-  action per view (Send, Add project).
+- **`.btn-primary`** — `primary` fill; the only accent action per view (Send, Add project).
 - **`.btn-secondary`**, **`.btn-ghost`**, **`.btn-danger`** — outlined, borderless, red
-  outline. All four share the height, radius, transition and busy spinner rules.
-- **`.input` / `.select` / `.textarea`** — one set of states; 16px on mobile.
-  `[aria-invalid="true"]` turns the border red.
+  outline. All four share height, radius, transition and busy spinner rules.
+- **`.icon-btn`** — 28px square, borderless glyph button: theme toggle, pane collapse.
+  Always labelled with `aria-label`.
+- **`.input` / `.select` / `.textarea`** — one set of states; 16px on mobile so iOS does not
+  zoom. `[aria-invalid="true"]` turns the border red.
 - **`.form` / `.field` / `.label` / `.form-error`** — pair `.label` with `for`/`id`; with
   every `.form-error` set `aria-invalid="true"`, `role="alert"` and `aria-describedby`.
 - **`.log`** — dark scrollable surface for tool output, script source and logs.
   `.log-danger` marks a failed run; `.tool-log` caps the height inside an entry.
-- **`.alert`** — red well for a daemon-level failure; stays until resolved.
+- **`.alert`** — danger well for a daemon-level failure; stays until resolved.
 - **`.badge`** — status as dot + word. `data-tone="idle"` for a hollow dot,
   `"danger"` for red.
 - **`.empty`** — says what is missing and offers the next action.
@@ -109,6 +120,8 @@ removed with its last usage.
 - **`.artifact` / `.artifact-name` / `.output-image`** — one shelf item, its `run.py`
   name, and a rendered figure.
 - **`.tool-summary`** — the collapsed line of a `<details>`.
+- **`.composer` / `.composer-input`** — one row at the foot of the conversation: a
+  single-line 36px textarea that grows with the `--control-h` button beside it.
 
 ### Behavior
 
@@ -120,10 +133,12 @@ removed with its last usage.
 - **Errors** say what failed and what to do next. Inline, not in a toast.
 - **Color never carries status alone.** Pair it with a word ("running", "error").
 - **Icon-only buttons** need an `aria-label`; labels for inputs are real `<label for>`.
+- **Splits and panes persist** (`localStorage`: `sciencestack.split`, `sciencestack.theme`),
+  and only one pane can be collapsed at a time — the other takes the space.
 
 ## 5. Changing the system
 
-1. **Re-skin** through `@theme` tokens.
+1. **Re-skin** through `@theme` tokens, in both themes.
 2. **Add a component** as a semantic class in `@layer components`. No ad-hoc utility
    dumps in Svelte.
 3. **Share styles** with grouped selectors. Tailwind 4 can't `@apply` a custom component
@@ -132,11 +147,11 @@ removed with its last usage.
 5. **Document** additions in this file.
 
 **Before shipping UI:** check 320px width, keyboard-only use, 200% zoom, long text and all
-data states.
+data states — in both themes.
 
 ## 6. Non-goals
 
-No dark mode, brand palette, success/warning colors, type-scale tokens, syntax
-highlighting, a full Markdown/CommonMark implementation (`.md-*` covers what answers use:
-headings, lists, quotes, rules, tables, code, emphasis, links) or PWA/SEO (the bundle is
-served by a local daemon).
+No brand palette, success/warning colours, type-scale tokens, syntax highlighting, a full
+Markdown/CommonMark implementation (`.md-*` covers what answers use: headings, lists,
+quotes, rules, tables, code, emphasis, links) or PWA/SEO (the bundle is served by a local
+daemon).
