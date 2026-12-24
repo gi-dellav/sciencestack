@@ -15,6 +15,10 @@ offers a **Regenerate** button per artifact that runs it.
   file, so keep everything it needs in the script: no notebook state, no
   variables left over from an earlier command.
 - Regenerating must not depend on another artifact having been generated first.
+- A LaTeX artifact keeps its sources next to `run.py`: `main.tex` as the
+  document the UI compiles, plus `refs.bib` and any `sections/*.tex` it inputs.
+  The UI edits those files in place, so edit them rather than rewriting them
+  from scratch, and let the compiled PDF land in `outputs/`.
 - Mention the artifact name in your answer so the user can find it in the
   shelf.
 <!-- sciencestack:end -->

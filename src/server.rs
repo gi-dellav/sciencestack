@@ -9,6 +9,7 @@ use axum::Router;
 use axum::extract::{Path as UrlPath, Request, State};
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::HeaderMap;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -17,7 +18,7 @@ use zerostack_client_sdk::sessions::{MessageRole, SessionStore};
 
 use crate::artifacts::{self, safe_join, valid_name};
 use crate::providers;
-use crate::{Access, App, Project, turn};
+use crate::{Access, App, Project, latex, turn, watch};
 
 /// Everything `bun run build` wrote to `web/dist`, embedded at compile time.
 mod embedded {
@@ -49,6 +50,16 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/artifacts/{name}/source", get(artifact_source))
         .route("/artifacts/{name}/file/{*path}", get(artifact_file))
         .route("/artifacts/{name}/regenerate", post(regenerate))
+        .route("/latex", get(latex_engine))
+        .route("/artifacts/{name}/sources", get(latex_sources))
+        .route(
+            "/artifacts/{name}/source/{*path}",
+            get(latex_read).put(latex_write).delete(latex_remove),
+        )
+        .route(
+            "/artifacts/{name}/compile",
+            get(compile_status).post(compile_start),
+        )
         .layer(middleware::from_fn_with_state(app.clone(), auth));
 
     Router::new()
@@ -177,6 +188,9 @@ struct StateView {
     stream: String,
     stderr: String,
     error: Option<String>,
+    /// Bumped when a watched source file changes under the editor, whether the
+    /// agent or the scientist wrote it.
+    edits: watch::Rev,
 }
 
 async fn state(State(app): State<Arc<App>>) -> Json<StateView> {
@@ -207,6 +221,7 @@ async fn state(State(app): State<Arc<App>>) -> Json<StateView> {
         stream: inner.stream.clone(),
         stderr: inner.stderr.clone(),
         error: inner.error.clone(),
+        edits: app.watch.rev(&project.id),
     })
 }
 
@@ -485,6 +500,110 @@ async fn regenerate(State(app): State<Arc<App>>, UrlPath(name): UrlPath<String>)
     }
 }
 
+/// The LaTeX engine the editor will shell out to, or `null` when this machine
+/// has none: the editor still edits, it just cannot compile.
+async fn latex_engine() -> Json<Option<latex::EngineView>> {
+    Json(latex::engine())
+}
+
+async fn latex_sources(
+    State(app): State<Arc<App>>,
+    UrlPath(name): UrlPath<String>,
+) -> Response {
+    if !valid_name(&name) {
+        return (StatusCode::BAD_REQUEST, "bad artifact name").into_response();
+    }
+    let dir = app.current().artifacts.join(&name);
+    if !dir.is_dir() {
+        return (StatusCode::NOT_FOUND, "no such artifact").into_response();
+    }
+    Json(latex::sources(&dir)).into_response()
+}
+
+async fn latex_read(
+    State(app): State<Arc<App>>,
+    UrlPath((name, path)): UrlPath<(String, String)>,
+) -> Response {
+    if !valid_name(&name) {
+        return (StatusCode::BAD_REQUEST, "bad artifact name").into_response();
+    }
+    let dir = app.current().artifacts.join(&name);
+    match latex::read(&dir, &path) {
+        Ok(file) => no_store_json(file),
+        Err(error) => (StatusCode::NOT_FOUND, format!("{error:#}")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct WriteRequest {
+    text: String,
+}
+
+/// Save a buffer. `If-Match` carries the hash the buffer was based on, so a
+/// stale copy cannot overwrite what the agent wrote in the meantime.
+async fn latex_write(
+    State(app): State<Arc<App>>,
+    UrlPath((name, path)): UrlPath<(String, String)>,
+    headers: HeaderMap,
+    Json(request): Json<WriteRequest>,
+) -> Response {
+    if !valid_name(&name) {
+        return (StatusCode::BAD_REQUEST, "bad artifact name").into_response();
+    }
+    let if_match = headers
+        .get("if-match")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let dir = app.current().artifacts.join(&name);
+    match latex::write(&dir, &path, &request.text, if_match.as_deref()) {
+        Ok(latex::Written::Saved(file)) => no_store_json(file),
+        Ok(latex::Written::Conflict(disk)) => (
+            StatusCode::CONFLICT,
+            format!("{} changed on disk (now {})", disk.path, disk.hash),
+        )
+            .into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, format!("{error:#}")).into_response(),
+    }
+}
+
+async fn latex_remove(
+    State(app): State<Arc<App>>,
+    UrlPath((name, path)): UrlPath<(String, String)>,
+) -> Response {
+    if !valid_name(&name) {
+        return (StatusCode::BAD_REQUEST, "bad artifact name").into_response();
+    }
+    let dir = app.current().artifacts.join(&name);
+    match latex::remove(&dir, &path) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, format!("{error:#}")).into_response(),
+    }
+}
+
+/// Start (or supersede) a compile; the editor polls the same route for its
+/// result rather than holding a request open.
+async fn compile_start(State(app): State<Arc<App>>, UrlPath(name): UrlPath<String>) -> Response {
+    if !valid_name(&name) {
+        return (StatusCode::BAD_REQUEST, "bad artifact name").into_response();
+    }
+    match latex::start(app, &name) {
+        Ok(job) => (StatusCode::ACCEPTED, Json(job)).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, format!("{error:#}")).into_response(),
+    }
+}
+
+async fn compile_status(State(app): State<Arc<App>>, UrlPath(name): UrlPath<String>) -> Response {
+    if !valid_name(&name) {
+        return (StatusCode::BAD_REQUEST, "bad artifact name").into_response();
+    }
+    let key = format!("{}/{name}", app.current().id);
+    Json(app.latex.view(&key)).into_response()
+}
+
+fn no_store_json<T: Serialize>(value: T) -> Response {
+    ([(CACHE_CONTROL, NO_STORE)], Json(value)).into_response()
+}
+
 /// One provider in the settings dialog.
 #[derive(Serialize)]
 struct ProviderView {
@@ -691,6 +810,90 @@ mod tests {
         let response = artifact_source(State(app), UrlPath("plot".into())).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[CACHE_CONTROL], NO_STORE);
+    }
+
+    /// The editor saves buffers asynchronously, so a buffer that was read
+    /// before the agent rewrote the file must be refused, not written.
+    #[tokio::test]
+    async fn a_stale_buffer_cannot_overwrite_a_source() {
+        let state = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(".artifacts/paper");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.tex"), "one").unwrap();
+
+        let app = App::load(
+            zerostack_client_sdk::Binary::at("/bin/true"),
+            "python3".into(),
+            None,
+            state.path(),
+        );
+        app.add(root.path(), None).unwrap();
+        let write = |hash: Option<&'static str>, text: &'static str| {
+            let app = app.clone();
+            async move {
+                let mut headers = HeaderMap::new();
+                if let Some(hash) = hash {
+                    headers.insert("if-match", hash.parse().unwrap());
+                }
+                latex_write(
+                    State(app),
+                    UrlPath(("paper".to_string(), "main.tex".to_string())),
+                    headers,
+                    Json(WriteRequest { text: text.into() }),
+                )
+                .await
+            }
+        };
+
+        let read = latex_read(
+            State(app.clone()),
+            UrlPath(("paper".to_string(), "main.tex".to_string())),
+        )
+        .await;
+        assert_eq!(read.status(), StatusCode::OK);
+
+        // A hash that is not the disk version loses.
+        let stale = write(Some("0000000000000000"), "two").await;
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("main.tex")).unwrap(),
+            "one"
+        );
+
+        // So does creating a file that is already there.
+        let duplicate = write(None, "two").await;
+        assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+
+        // The version the buffer actually read is accepted.
+        let current = crate::latex::read(&dir, "main.tex").unwrap().hash;
+        let mut headers = HeaderMap::new();
+        headers.insert("if-match", current.parse().unwrap());
+        let saved = latex_write(
+            State(app.clone()),
+            UrlPath(("paper".to_string(), "main.tex".to_string())),
+            headers,
+            Json(WriteRequest { text: "two".into() }),
+        )
+        .await;
+        assert_eq!(saved.status(), StatusCode::OK);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("main.tex")).unwrap(),
+            "two"
+        );
+
+        // `outputs/` is the compiler's, not the editor's.
+        assert_eq!(
+            latex_write(
+                State(app),
+                UrlPath(("paper".to_string(), "outputs/x.tex".to_string())),
+                HeaderMap::new(),
+                Json(WriteRequest { text: "no".into() }),
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST
+        );
     }
 
     #[test]

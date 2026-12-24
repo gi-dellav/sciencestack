@@ -21,6 +21,9 @@ const MAX_DEPTH: usize = 4;
 pub struct Artifact {
     pub name: String,
     pub has_script: bool,
+    /// True when the artifact holds a `.tex` source the editor can open and
+    /// compile.
+    pub tex: bool,
     pub outputs: Vec<OutputFile>,
     /// Newest mtime among the script and its outputs, so the shelf can sort.
     pub updated: u64,
@@ -80,9 +83,40 @@ fn scan(dir: &Path, name: String) -> Artifact {
     Artifact {
         name,
         has_script: script.is_file(),
+        tex: has_tex(dir),
         outputs,
         updated,
     }
+}
+
+/// Whether the artifact has a `.tex` source the LaTeX editor can open: the
+/// shelf only needs the flag, so it does not walk the tree for it.
+fn has_tex(dir: &Path) -> bool {
+    let mut pending = vec![dir.to_path_buf()];
+    for _ in 0..MAX_DEPTH {
+        let mut next = Vec::new();
+        for current in pending {
+            let Ok(entries) = fs::read_dir(&current) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|name| name == "outputs") {
+                        continue;
+                    }
+                    next.push(path);
+                } else if path
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("tex"))
+                {
+                    return true;
+                }
+            }
+        }
+        pending = next;
+    }
+    false
 }
 
 fn collect(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<OutputFile>, updated: &mut u64) {
@@ -279,6 +313,21 @@ mod tests {
         let empty = artifacts.iter().find(|a| a.name == "empty").unwrap();
         assert!(!empty.has_script);
         assert!(empty.outputs.is_empty());
+    }
+
+    #[test]
+    fn a_tex_artifact_is_flagged_for_the_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("paper/outputs")).unwrap();
+        fs::write(root.join("paper/main.tex"), "x").unwrap();
+        fs::create_dir_all(root.join("plot/outputs")).unwrap();
+        // A generated `.tex` under `outputs/` is not a source the editor edits.
+        fs::write(root.join("plot/outputs/generated.tex"), "x").unwrap();
+
+        let artifacts = list(root);
+        assert!(artifacts.iter().find(|a| a.name == "paper").unwrap().tex);
+        assert!(!artifacts.iter().find(|a| a.name == "plot").unwrap().tex);
     }
 
     #[test]

@@ -6,9 +6,11 @@
 //! (`-p`) and unattended.
 
 mod artifacts;
+mod latex;
 mod providers;
 mod server;
 mod turn;
+mod watch;
 
 use std::fs;
 use std::io::Read;
@@ -218,6 +220,10 @@ pub struct App {
     /// Provider, model and API keys the UI set, shared with running turns.
     pub providers: Arc<Mutex<providers::Settings>>,
     providers_file: PathBuf,
+    /// LaTeX compile jobs, one per artifact, superseded as the editor saves.
+    pub latex: latex::Jobs,
+    /// Watched source versions, so the editor hears about the agent's edits.
+    pub watch: watch::Watcher,
 }
 
 #[derive(Default)]
@@ -272,6 +278,8 @@ impl App {
             registry: Mutex::new(Registry { projects, current }),
             providers: Arc::new(Mutex::new(providers::Settings::load(&providers_file))),
             providers_file,
+            latex: latex::Jobs::new(),
+            watch: watch::Watcher::new(),
         })
     }
 
@@ -501,6 +509,8 @@ fn main() -> Result<()> {
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("binding {addr}"))?;
+        // The editor is edited from both sides, so something has to watch.
+        tokio::spawn(watch::run(app.clone()));
         axum::serve(listener, server::router(app)).await?;
         Ok::<(), anyhow::Error>(())
     })
@@ -565,6 +575,10 @@ offers a **Regenerate** button per artifact that runs it.
   file, so keep everything it needs in the script: no notebook state, no
   variables left over from an earlier command.
 - Regenerating must not depend on another artifact having been generated first.
+- A LaTeX artifact keeps its sources next to `run.py`: `main.tex` as the
+  document the UI compiles, plus `refs.bib` and any `sections/*.tex` it inputs.
+  The UI edits those files in place, so edit them rather than rewriting them
+  from scratch, and let the compiled PDF land in `outputs/`.
 - Mention the artifact name in your answer so the user can find it in the
   shelf."#;
 

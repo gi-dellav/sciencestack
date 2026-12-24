@@ -471,6 +471,45 @@
     @apply h-9 min-h-9 py-1.5;
   }
 
+  /* Editor ------------------------------------------------------------ */
+  .pane-tabs {
+    @apply mb-3 flex shrink-0 items-center gap-1 border-b border-line pb-2;
+  }
+
+  .pane-tab,
+  .file-tab {
+    @apply rounded-control px-2 py-1 text-xs font-medium text-fg-muted transition hover:bg-well hover:text-fg motion-reduce:transition-none;
+  }
+
+  .pane-tab[aria-current="true"],
+  .file-tab[aria-current="true"] {
+    @apply bg-well-strong text-fg;
+  }
+
+  .file-tab {
+    @apply font-mono;
+  }
+
+  .editor-buffer {
+    @apply min-h-64 flex-1 resize-y rounded-box border border-line bg-surface px-3 py-2 font-mono text-xs leading-5 text-fg focus:border-fg-muted disabled:bg-well disabled:text-fg-faint;
+  }
+
+  .diagnostics {
+    @apply flex flex-col gap-px;
+  }
+
+  .diagnostic {
+    @apply flex w-full items-baseline gap-2 rounded-control px-2 py-1 text-left text-xs text-danger transition hover:bg-danger-bg motion-reduce:transition-none;
+  }
+
+  .diagnostic[data-severity="warning"] {
+    @apply text-fg-muted hover:bg-well;
+  }
+
+  .pdf-frame {
+    @apply h-96 w-full rounded-box border border-line bg-well;
+  }
+
   /* Shelf ------------------------------------------------------------- */
   .artifact {
     @apply rounded-box border border-line bg-surface p-4;

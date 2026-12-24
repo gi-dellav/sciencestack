@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Chat from "./components/Chat.svelte";
+  import Editor from "./components/Editor.svelte";
   import Providers from "./components/Providers.svelte";
   import Shelf from "./components/Shelf.svelte";
   import Sidebar from "./components/Sidebar.svelte";
@@ -27,6 +28,8 @@
   let split = $state(loadSplit());
   let chatCollapsed = $state(false);
   let shelfCollapsed = $state(false);
+  /** Which of the two right-hand panes is showing. */
+  let right = $state<"shelf" | "editor">("shelf");
   let dragging = $state(false);
   let grid = $state<HTMLDivElement | null>(null);
 
@@ -351,15 +354,46 @@
         </button>
       {:else}
         <div class="pane pane-shelf">
-          <Shelf
-            project={daemon?.current ?? ""}
-            {artifacts}
-            error={shelfError}
-            oncollapse={() => collapse("shelf")}
-            onreload={async () => {
-              await refresh();
-            }}
-          />
+          <nav class="pane-tabs" aria-label="Shelf and editor">
+            <button
+              type="button"
+              class="pane-tab"
+              aria-current={right === "shelf"}
+              onclick={() => (right = "shelf")}
+            >
+              Shelf
+            </button>
+            <button
+              type="button"
+              class="pane-tab"
+              aria-current={right === "editor"}
+              onclick={() => (right = "editor")}
+            >
+              Editor
+            </button>
+          </nav>
+
+          {#if right === "editor"}
+            <Editor
+              project={daemon?.current ?? ""}
+              {artifacts}
+              edits={daemon?.edits ?? null}
+              oncollapse={() => collapse("shelf")}
+              onreload={async () => {
+                await refresh();
+              }}
+            />
+          {:else}
+            <Shelf
+              project={daemon?.current ?? ""}
+              {artifacts}
+              error={shelfError}
+              oncollapse={() => collapse("shelf")}
+              onreload={async () => {
+                await refresh();
+              }}
+            />
+          {/if}
         </div>
       {/if}
     </div>

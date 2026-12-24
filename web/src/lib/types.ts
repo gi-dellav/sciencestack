@@ -35,6 +35,14 @@ export interface StateView {
   stream: string;
   stderr: string;
   error: string | null;
+  /** Bumped when a watched source file changes under the editor. */
+  edits: EditsView;
+}
+
+/** How often the current project's LaTeX sources changed, and when. */
+export interface EditsView {
+  rev: number;
+  changed_at: number;
 }
 
 export interface Entry {
@@ -64,8 +72,52 @@ export interface OutputFile {
 export interface Artifact {
   name: string;
   has_script: boolean;
+  /** True when the artifact holds a `.tex` the editor can open and compile. */
+  tex: boolean;
   outputs: OutputFile[];
   updated: number;
+}
+
+/** An editable file inside an artifact, as the editor's file list shows it. */
+export interface SourceFile {
+  path: string;
+  size: number;
+  /** Unix milliseconds. */
+  mtime: number;
+  /** Content version; a write has to quote it back. */
+  hash: string;
+}
+
+/** A source file's text plus the version it is. */
+export interface SourceText {
+  path: string;
+  mtime: number;
+  hash: string;
+  text: string;
+}
+
+export interface Diagnostic {
+  path: string | null;
+  line: number | null;
+  severity: "error" | "warning" | string;
+  message: string;
+}
+
+export interface CompileView {
+  job: number;
+  state: "running" | "ok" | "failed" | string;
+  ok: boolean;
+  log: string;
+  diagnostics: Diagnostic[];
+  /** Path of the PDF inside `outputs/`, once the run succeeded. */
+  pdf: string | null;
+  finished: number;
+}
+
+/** The LaTeX engine the daemon will shell out to; `null` when it has none. */
+export interface EngineView {
+  name: string;
+  version: string;
 }
 
 /** One provider the settings dialog can pick a key for. */
