@@ -14,7 +14,11 @@ offers a **Regenerate** button per artifact that runs it.
 - Re-running `run.py` on an empty `outputs/` directory must reproduce every
   file, so keep everything it needs in the script: no notebook state, no
   variables left over from an earlier command.
-- Regenerating must not depend on another artifact having been generated first.
+- When an artifact reads another artifact's output, say so in
+  `.artifacts/<name>/artifact.json`:
+  `{"description": "one line for the report", "inputs": ["../other/outputs/table.csv"]}`.
+  Input paths are relative to the artifact's own directory. Regenerate rebuilds
+  declared dependencies first, so nothing else may be leaned on.
 - A LaTeX artifact keeps its sources next to `run.py`: `main.tex` as the
   document the UI compiles, plus `refs.bib` and any `sections/*.tex` it inputs.
   The UI edits those files in place, so edit them rather than rewriting them

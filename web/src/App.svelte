@@ -2,17 +2,27 @@
   import { onMount } from "svelte";
   import Chat from "./components/Chat.svelte";
   import Editor from "./components/Editor.svelte";
+  import Explorer from "./components/Explorer.svelte";
   import Providers from "./components/Providers.svelte";
   import Shelf from "./components/Shelf.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import { deleteRequest, getJson, postJson, toMessage } from "./lib/api";
   import { opposite, type Theme } from "./lib/theme";
-  import { ACCESS_LABELS, type Access, type Artifact, type StateView, type TranscriptView } from "./lib/types";
+  import {
+    ACCESS_LABELS,
+    type Access,
+    type Artifact,
+    type StateView,
+    type TranscriptView,
+    type Turn,
+  } from "./lib/types";
   import { clampSplit, nudgeSplit, shortRoot } from "./lib/view";
 
   let daemon = $state<StateView | null>(null);
   let transcript = $state<TranscriptView | null>(null);
   let artifacts = $state<Artifact[] | null>(null);
+  /** The project's run history, newest first. */
+  let turns = $state<Turn[] | null>(null);
   let shelfError = $state<string | null>(null);
   /** A failed action; cleared by the next one. */
   let notice = $state<string | null>(null);
@@ -71,12 +81,14 @@
   /** Refetch what the current project has produced. */
   async function refresh() {
     try {
-      const [nextTranscript, nextArtifacts] = await Promise.all([
+      const [nextTranscript, nextArtifacts, nextTurns] = await Promise.all([
         getJson<TranscriptView>("/api/transcript"),
         getJson<Artifact[]>("/api/artifacts"),
+        getJson<Turn[]>("/api/turns"),
       ]);
       transcript = nextTranscript;
       artifacts = nextArtifacts;
+      turns = nextTurns;
       shelfError = null;
     } catch (problem) {
       shelfError = toMessage(problem);
@@ -87,6 +99,7 @@
   async function realign() {
     transcript = null;
     artifacts = null;
+    turns = null;
     seenProject = "";
     seenTurn = -1;
     clearTimeout(timer);
@@ -272,6 +285,8 @@
         </svg>
       </button>
 
+      <Explorer project={daemon?.current ?? ""} {root} />
+
       <Providers />
 
       <div class="toolbar">
@@ -387,6 +402,7 @@
             <Shelf
               project={daemon?.current ?? ""}
               {artifacts}
+              {turns}
               error={shelfError}
               oncollapse={() => collapse("shelf")}
               onreload={async () => {

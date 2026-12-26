@@ -10,7 +10,7 @@ use zerostack_client_sdk::asynchronous::{AsyncInstance, AsyncSessionStore};
 use zerostack_client_sdk::instance::{OutputEvent, OutputObserver, SpawnOptions, Stream};
 
 use crate::providers::{self, Settings};
-use crate::{Project, SESSION_NAME, now_secs};
+use crate::{Project, SESSION_NAME, artifacts, now_secs, turns};
 
 /// A turn is a whole scientific task: it gets half an hour before the SDK
 /// kills the process group.
@@ -36,6 +36,8 @@ async fn run_turn(
     prompt: &str,
     settings: &Arc<Mutex<Settings>>,
 ) -> anyhow::Result<()> {
+    let started = now_secs();
+    let before = artifacts::snapshot(&project.artifacts);
     let (session, access) = {
         let inner = project.inner.lock().unwrap();
         (inner.session.clone(), inner.access)
@@ -117,25 +119,48 @@ async fn run_turn(
     };
 
     let now = now_secs();
-    let mut inner = project.inner.lock().unwrap();
-    match record {
-        Some(record) => inner.record_session(&record.id, prompt, now),
-        None => {
-            inner.error = Some(
-                "the run finished but its session file was not found, so the \
-                 conversation cannot be continued; start a new session"
-                    .into(),
-            );
+    let mut error = None;
+    let session_id;
+    {
+        let mut inner = project.inner.lock().unwrap();
+        match record {
+            Some(record) => {
+                inner.record_session(&record.id, prompt, now);
+                session_id = Some(record.id);
+            }
+            None => {
+                session_id = session;
+                error = Some(
+                    "the run finished but its session file was not found, so the \
+                     conversation cannot be continued; start a new session"
+                        .into(),
+                );
+                inner.error = error.clone();
+            }
+        }
+        if !status.success {
+            let code = status
+                .code
+                .map(|code| code.to_string())
+                .unwrap_or_else(|| "a signal".into());
+            error = Some(format!("zerostack exited with {code}"));
+            inner.error = error.clone();
         }
     }
-    if !status.success {
-        let code = status
-            .code
-            .map(|code| code.to_string())
-            .unwrap_or_else(|| "a signal".into());
-        inner.error = Some(format!("zerostack exited with {code}"));
-    }
-    drop(inner);
+    let after = artifacts::snapshot(&project.artifacts);
+    project.record(turns::Turn {
+        n: 0,
+        kind: turns::Kind::Prompt,
+        prompt: prompt.to_string(),
+        session: session_id,
+        access,
+        started,
+        finished: now,
+        ok: status.success,
+        code: status.code,
+        error,
+        artifacts: artifacts::changed(&before, &after),
+    });
     project.save();
     Ok(())
 }

@@ -7,9 +7,9 @@ use std::sync::Arc;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path as UrlPath, Request, State};
-use axum::http::StatusCode;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::HeaderMap;
+use axum::http::StatusCode;
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -18,7 +18,7 @@ use zerostack_client_sdk::sessions::{MessageRole, SessionStore};
 
 use crate::artifacts::{self, safe_join, valid_name};
 use crate::providers;
-use crate::{Access, App, Project, latex, turn, watch};
+use crate::{Access, App, Project, export, files, latex, now_secs, turn, turns, watch};
 
 /// Everything `bun run build` wrote to `web/dist`, embedded at compile time.
 mod embedded {
@@ -46,10 +46,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/providers", get(list_providers))
         .route("/providers/active", post(set_provider))
         .route("/providers/{name}/key", post(set_key).delete(clear_key))
+        .route("/files", get(file_tree))
+        .route("/files/{*path}", get(file_read).put(file_write))
         .route("/artifacts", get(list_artifacts))
         .route("/artifacts/{name}/source", get(artifact_source))
         .route("/artifacts/{name}/file/{*path}", get(artifact_file))
         .route("/artifacts/{name}/regenerate", post(regenerate))
+        .route("/turns", get(list_turns))
+        .route("/export/bundle", get(export_bundle))
+        .route("/export/report", get(export_report))
         .route("/latex", get(latex_engine))
         .route("/artifacts/{name}/sources", get(latex_sources))
         .route(
@@ -433,8 +438,76 @@ async fn new_session(State(app): State<Arc<App>>) -> Response {
     StatusCode::OK.into_response()
 }
 
-async fn list_artifacts(State(app): State<Arc<App>>) -> Json<Vec<artifacts::Artifact>> {
-    Json(artifacts::list(&app.current().artifacts))
+/// The current project's tree, for the floating explorer.
+async fn file_tree(State(app): State<Arc<App>>) -> Json<Vec<files::Entry>> {
+    Json(files::tree(&app.current().root))
+}
+
+async fn file_read(State(app): State<Arc<App>>, UrlPath(path): UrlPath<String>) -> Response {
+    match files::read(&app.current().root, &path) {
+        Ok(file) => no_store_json(file),
+        Err(error) => (StatusCode::NOT_FOUND, format!("{error:#}")).into_response(),
+    }
+}
+
+/// Save a buffer from the explorer. Like the LaTeX editor, `If-Match` carries
+/// the hash the buffer was based on, so a stale copy cannot win.
+async fn file_write(
+    State(app): State<Arc<App>>,
+    UrlPath(path): UrlPath<String>,
+    headers: HeaderMap,
+    Json(request): Json<WriteRequest>,
+) -> Response {
+    let if_match = headers
+        .get("if-match")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    match files::write(
+        &app.current().root,
+        &path,
+        &request.text,
+        if_match.as_deref(),
+    ) {
+        Ok(files::Written::Saved(file)) => no_store_json(file),
+        Ok(files::Written::Conflict(disk)) => (
+            StatusCode::CONFLICT,
+            format!("{} changed on disk (now {})", disk.path, disk.hash),
+        )
+            .into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, format!("{error:#}")).into_response(),
+    }
+}
+
+/// One row of the shelf, plus the newest run that touched it.
+#[derive(Serialize)]
+struct ArtifactView {
+    #[serde(flatten)]
+    artifact: artifacts::Artifact,
+    last_turn: Option<u64>,
+}
+
+async fn list_artifacts(State(app): State<Arc<App>>) -> Json<Vec<ArtifactView>> {
+    let project = app.current();
+    let turns = project.inner.lock().unwrap().turns.clone();
+    let views = artifacts::list(&project.artifacts)
+        .into_iter()
+        .map(|artifact| {
+            let last_turn = turns
+                .iter()
+                .find(|turn| turn.artifacts.iter().any(|name| name == &artifact.name))
+                .map(|turn| turn.n);
+            ArtifactView {
+                artifact,
+                last_turn,
+            }
+        })
+        .collect();
+    Json(views)
+}
+
+/// Every run the project has had, newest first.
+async fn list_turns(State(app): State<Arc<App>>) -> Json<Vec<turns::Turn>> {
+    Json(app.current().inner.lock().unwrap().turns.clone())
 }
 
 async fn artifact_source(State(app): State<Arc<App>>, UrlPath(name): UrlPath<String>) -> Response {
@@ -490,14 +563,110 @@ async fn artifact_file(
     }
 }
 
+/// Re-run an artifact, and write down what the re-run changed so the figure
+/// keeps answering where it came from.
 async fn regenerate(State(app): State<Arc<App>>, UrlPath(name): UrlPath<String>) -> Response {
     if !valid_name(&name) {
         return (StatusCode::BAD_REQUEST, "bad artifact name").into_response();
     }
-    match artifacts::regenerate(app.current(), name).await {
-        Ok(output) => Json(output).into_response(),
-        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")).into_response(),
+    let project = app.current();
+    let before = artifacts::snapshot(&project.artifacts);
+    let started = now_secs();
+    let (session, access) = {
+        let inner = project.inner.lock().unwrap();
+        (inner.session.clone(), inner.access)
+    };
+    let outcome = artifacts::regenerate(project.clone(), name.clone()).await;
+    let after = artifacts::snapshot(&project.artifacts);
+    let run = |ok: bool, code: Option<i32>, error: Option<String>| turns::Turn {
+        n: 0,
+        kind: turns::Kind::Regenerate,
+        prompt: format!("regenerate {name}"),
+        session: session.clone(),
+        access,
+        started,
+        finished: now_secs(),
+        ok,
+        code,
+        error,
+        artifacts: artifacts::changed(&before, &after),
+    };
+    match outcome {
+        Ok(output) => {
+            project.record(run(output.ok, output.code, None));
+            Json(output).into_response()
+        }
+        Err(error) => {
+            let message = format!("{error:#}");
+            project.record(run(false, None, Some(message.clone())));
+            (StatusCode::INTERNAL_SERVER_ERROR, message).into_response()
+        }
     }
+}
+
+/// The shelf and its provenance as one zip archive.
+async fn export_bundle(State(app): State<Arc<App>>) -> Response {
+    let project = app.current();
+    match export::bundle(&project) {
+        Ok(bytes) => (
+            [
+                (CONTENT_TYPE, "application/zip".to_string()),
+                (
+                    CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{}\"", export_name(&project, "zip")),
+                ),
+                (CACHE_CONTROL, NO_STORE.to_string()),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("building the bundle: {error:#}"),
+        )
+            .into_response(),
+    }
+}
+
+/// A standalone HTML report of the project's artifacts.
+async fn export_report(State(app): State<Arc<App>>) -> Response {
+    let project = app.current();
+    match export::report(&project) {
+        Ok(html) => (
+            [
+                (CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+                (CACHE_CONTROL, NO_STORE.to_string()),
+            ],
+            html,
+        )
+            .into_response(),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("building the report: {error:#}"),
+        )
+            .into_response(),
+    }
+}
+
+/// A download filename from the project directory, with nothing that needs
+/// quoting in a header.
+fn export_name(project: &Project, extension: &str) -> String {
+    let stem = project
+        .root
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "project".into());
+    let stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("{stem}-artifacts.{extension}")
 }
 
 /// The LaTeX engine the editor will shell out to, or `null` when this machine
@@ -506,10 +675,7 @@ async fn latex_engine() -> Json<Option<latex::EngineView>> {
     Json(latex::engine())
 }
 
-async fn latex_sources(
-    State(app): State<Arc<App>>,
-    UrlPath(name): UrlPath<String>,
-) -> Response {
+async fn latex_sources(State(app): State<Arc<App>>, UrlPath(name): UrlPath<String>) -> Response {
     if !valid_name(&name) {
         return (StatusCode::BAD_REQUEST, "bad artifact name").into_response();
     }
@@ -894,6 +1060,75 @@ mod tests {
             .status(),
             StatusCode::BAD_REQUEST
         );
+    }
+
+    /// A Regenerate is a run too: it lands in the history and the shelf can
+    /// say which run last touched an artifact.
+    #[tokio::test]
+    async fn a_regenerate_is_recorded_and_attached_to_its_artifact() {
+        let state = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(".artifacts/plot");
+        std::fs::create_dir_all(dir.join("outputs")).unwrap();
+        // `python` is /bin/sh here, so `run.py` is a shell script that writes
+        // an output, which is what a recorded run has to notice.
+        std::fs::write(
+            dir.join("run.py"),
+            "mkdir -p .artifacts/plot/outputs\necho p > .artifacts/plot/outputs/fig.png\n",
+        )
+        .unwrap();
+
+        let app = App::load(
+            zerostack_client_sdk::Binary::at("/bin/true"),
+            "/bin/sh".into(),
+            None,
+            state.path(),
+        );
+        app.add(root.path(), None).unwrap();
+
+        let response = regenerate(State(app.clone()), UrlPath("plot".into())).await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let recorded = list_turns(State(app.clone())).await.0;
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].n, 1);
+        assert_eq!(recorded[0].kind, crate::turns::Kind::Regenerate);
+        assert_eq!(recorded[0].prompt, "regenerate plot");
+        assert!(recorded[0].ok);
+
+        let shelf = list_artifacts(State(app)).await.0;
+        assert_eq!(shelf.len(), 1);
+        assert_eq!(shelf[0].last_turn, Some(1));
+    }
+
+    #[tokio::test]
+    async fn the_bundle_and_the_report_come_out_of_the_shelf() {
+        let state = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(".artifacts/plot");
+        std::fs::create_dir_all(dir.join("outputs")).unwrap();
+        std::fs::write(dir.join("run.py"), "print(1)").unwrap();
+        std::fs::write(dir.join("outputs/fig.png"), b"png").unwrap();
+
+        let app = App::load(
+            zerostack_client_sdk::Binary::at("/bin/true"),
+            "/bin/true".into(),
+            None,
+            state.path(),
+        );
+        app.add(root.path(), None).unwrap();
+
+        let bundle = export_bundle(State(app.clone())).await;
+        assert_eq!(bundle.status(), StatusCode::OK);
+        assert_eq!(bundle.headers()[CONTENT_TYPE], "application/zip");
+        let bytes = axum::body::to_bytes(bundle.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..4], b"PK\x03\x04");
+
+        let report = export_report(State(app)).await;
+        assert_eq!(report.status(), StatusCode::OK);
+        assert_eq!(report.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
     }
 
     #[test]

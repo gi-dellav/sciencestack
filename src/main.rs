@@ -6,10 +6,13 @@
 //! (`-p`) and unattended.
 
 mod artifacts;
+mod export;
+mod files;
 mod latex;
 mod providers;
 mod server;
 mod turn;
+mod turns;
 mod watch;
 
 use std::fs;
@@ -79,9 +82,18 @@ pub struct Inner {
     pub error: Option<String>,
     /// Bumped whenever a turn finishes, so pollers know to refresh.
     pub turn: u64,
+    /// Every run this project has had, newest first.
+    pub turns: Vec<turns::Turn>,
 }
 
 impl Inner {
+    /// Append a run to the history under the next sequence number.
+    pub fn record_turn(&mut self, mut turn: turns::Turn) {
+        turn.n = self.turns.first().map(|newest| newest.n + 1).unwrap_or(1);
+        self.turns.insert(0, turn);
+        self.turns.truncate(turns::MAX_TURNS);
+    }
+
     /// Point the project at the session a turn just produced or continued,
     /// labelling a new one with the prompt that opened it.
     pub fn record_session(&mut self, id: &str, prompt: &str, now: u64) {
@@ -138,6 +150,8 @@ struct Persisted {
     sessions: Vec<SessionRef>,
     #[serde(default)]
     access: Option<Access>,
+    #[serde(default)]
+    turns: Vec<turns::Turn>,
 }
 
 impl Project {
@@ -189,6 +203,7 @@ impl Project {
                 session: persisted.session,
                 sessions,
                 access: persisted.access.unwrap_or_default(),
+                turns: persisted.turns,
                 ..Inner::default()
             }),
         }))
@@ -201,11 +216,18 @@ impl Project {
             session: inner.session.clone(),
             sessions: inner.sessions.clone(),
             access: Some(inner.access),
+            turns: inner.turns.clone(),
         };
         drop(inner);
         if let Ok(json) = serde_json::to_string_pretty(&persisted) {
             let _ = fs::write(&self.state_file, json);
         }
+    }
+
+    /// Append one run to the history and persist it.
+    pub fn record(&self, turn: turns::Turn) {
+        self.inner.lock().unwrap().record_turn(turn);
+        self.save();
     }
 }
 
@@ -574,7 +596,11 @@ offers a **Regenerate** button per artifact that runs it.
 - Re-running `run.py` on an empty `outputs/` directory must reproduce every
   file, so keep everything it needs in the script: no notebook state, no
   variables left over from an earlier command.
-- Regenerating must not depend on another artifact having been generated first.
+- When an artifact reads another artifact's output, say so in
+  `.artifacts/<name>/artifact.json`:
+  `{"description": "one line for the report", "inputs": ["../other/outputs/table.csv"]}`.
+  Input paths are relative to the artifact's own directory. Regenerate rebuilds
+  declared dependencies first, so nothing else may be leaned on.
 - A LaTeX artifact keeps its sources next to `run.py`: `main.tex` as the
   document the UI compiles, plus `refs.bib` and any `sections/*.tex` it inputs.
   The UI edits those files in place, so edit them rather than rewriting them
@@ -745,5 +771,52 @@ mod tests {
         let second = load_or_create_token(dir.path()).unwrap();
         assert_eq!(first, second);
         assert_eq!(first.len(), 32);
+    }
+
+    fn a_turn(prompt: &str, artifacts: Vec<&str>) -> turns::Turn {
+        turns::Turn {
+            n: 0,
+            kind: turns::Kind::Prompt,
+            prompt: prompt.into(),
+            session: Some("s1".into()),
+            access: Access::AcceptAll,
+            started: 10,
+            finished: 20,
+            ok: true,
+            code: Some(0),
+            error: None,
+            artifacts: artifacts.into_iter().map(str::to_string).collect(),
+        }
+    }
+
+    #[test]
+    fn runs_are_numbered_newest_first_and_trimmed() {
+        let mut inner = Inner::default();
+        for expected in 1..=turns::MAX_TURNS as u64 + 5 {
+            inner.record_turn(a_turn("plot the thing", vec!["plot"]));
+            assert_eq!(inner.turns.first().unwrap().n, expected);
+        }
+        assert_eq!(inner.turns.len(), turns::MAX_TURNS);
+        assert_eq!(inner.turns.last().unwrap().n, 6);
+    }
+
+    #[test]
+    fn run_history_outlives_a_restart() {
+        let state = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let app = app_with_state(state.path());
+        let project = app.add(root.path(), None).unwrap();
+        project.record(a_turn("first", vec![]));
+        project.record(a_turn("second", vec!["plot"]));
+
+        let reopened = app_with_state(state.path());
+        let reopened = reopened.find(&project.id).unwrap();
+        let turns = reopened.inner.lock().unwrap().turns.clone();
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns[0].n, 2);
+        assert_eq!(turns[0].prompt, "second");
+        assert_eq!(turns[0].artifacts, vec!["plot".to_string()]);
+        assert_eq!(turns[1].n, 1);
+        assert_eq!(turns[1].session.as_deref(), Some("s1"));
     }
 }

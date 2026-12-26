@@ -28,6 +28,11 @@ export function artifactUrl(
   return withToken(stamp === "" ? url : `${url}?v=${stamp}`, token);
 }
 
+/** A URL for the whole shelf as a zip bundle, or as a standalone report. */
+export function exportUrl(kind: "bundle" | "report"): string {
+  return withToken(`/api/export/${kind}`, token);
+}
+
 /** An HTTP failure that kept its status, so a caller can tell 409 from 500. */
 export class HttpError extends Error {
   readonly status: number;

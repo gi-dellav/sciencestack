@@ -76,6 +76,42 @@ export interface Artifact {
   tex: boolean;
   outputs: OutputFile[];
   updated: number;
+  /** Artifacts its `artifact.json` manifest declares it reads from. */
+  depends_on: string[];
+  /** The newest run that created or rewrote it; `null` before any run. */
+  last_turn: number | null;
+}
+
+/** One run in the project's history: a prompt or a Regenerate. */
+export interface Turn {
+  n: number;
+  kind: "prompt" | "regenerate" | string;
+  prompt: string;
+  session: string | null;
+  access: Access;
+  started: number;
+  finished: number;
+  ok: boolean;
+  code: number | null;
+  error: string | null;
+  /** Artifacts the run created or rewrote. */
+  artifacts: string[];
+}
+
+/** One row of the project tree the floating explorer lists. */
+export interface FileEntry {
+  path: string;
+  name: string;
+  dir: boolean;
+  size: number;
+}
+
+/** A file's text plus the version it is; a save quotes `hash` back. */
+export interface FileText {
+  path: string;
+  mtime: number;
+  hash: string;
+  text: string;
 }
 
 /** An editable file inside an artifact, as the editor's file list shows it. */

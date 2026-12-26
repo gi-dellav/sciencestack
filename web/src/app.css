@@ -510,6 +510,42 @@
     @apply h-96 w-full rounded-box border border-line bg-well;
   }
 
+  /* Explorer ---------------------------------------------------------- */
+  /* Almost full-screen, one half for the tree and one for the buffer. */
+  .explorer {
+    @apply fixed inset-0 m-auto h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-h-none max-w-none overflow-hidden rounded-box border border-line bg-surface p-0 text-fg backdrop:bg-black/50;
+    box-shadow: var(--shadow-float);
+  }
+
+  .explorer-grid {
+    @apply grid min-h-0 flex-1 grid-cols-2;
+  }
+
+  .explorer-tree {
+    @apply min-h-0 overflow-y-auto border-r border-line bg-well py-2;
+  }
+
+  .explorer-dir,
+  .explorer-file {
+    @apply block w-full truncate px-2 py-1 text-left font-mono text-xs;
+  }
+
+  .explorer-dir {
+    @apply text-fg-muted select-none;
+  }
+
+  .explorer-file {
+    @apply text-fg-soft transition hover:bg-well-strong hover:text-fg motion-reduce:transition-none;
+  }
+
+  .explorer-file[aria-current="true"] {
+    @apply bg-well-strong font-medium text-fg;
+  }
+
+  .explorer-buffer {
+    @apply h-full w-full resize-none rounded-none border-0 bg-surface px-3 py-2 font-mono text-xs leading-5 text-fg focus:outline-none disabled:bg-well disabled:text-fg-faint;
+  }
+
   /* Shelf ------------------------------------------------------------- */
   .artifact {
     @apply rounded-box border border-line bg-surface p-4;

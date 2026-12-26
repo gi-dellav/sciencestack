@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { artifactUrl, getText, postJson, toMessage } from "../lib/api";
-  import type { Artifact, RegenerateOutput } from "../lib/types";
+  import { artifactUrl, exportUrl, getText, postJson, toMessage } from "../lib/api";
+  import type { Artifact, RegenerateOutput, Turn } from "../lib/types";
   import { formatAge, formatBytes } from "../lib/view";
 
   interface Props {
@@ -8,12 +8,14 @@
     project: string;
     /** `null` while the shelf has not loaded for this project yet. */
     artifacts: Artifact[] | null;
+    /** The project's run history, newest first. */
+    turns: Turn[] | null;
     error: string | null;
     onreload: () => Promise<void>;
     oncollapse: () => void;
   }
 
-  let { project, artifacts, error, onreload, oncollapse }: Props = $props();
+  let { project, artifacts, turns, error, onreload, oncollapse }: Props = $props();
 
   interface Log {
     ok: boolean;
@@ -27,9 +29,13 @@
   const now = Date.now() / 1000;
 
   // One row per artifact, with the log that belongs to this project already
-  // looked up.
+  // looked up and the runs that touched it, newest first.
   const cards = $derived(
-    (artifacts ?? []).map((artifact) => ({ artifact, log: logs[`${project}/${artifact.name}`] })),
+    (artifacts ?? []).map((artifact) => ({
+      artifact,
+      log: logs[`${project}/${artifact.name}`],
+      runs: (turns ?? []).filter((turn) => turn.artifacts.includes(artifact.name)),
+    })),
   );
 
   async function regenerate(name: string) {
@@ -75,11 +81,17 @@
         <p class="hint tabular-nums">{artifacts.length} artifacts</p>
       {/if}
     </div>
-    <button type="button" class="icon-btn" aria-label="Collapse the shelf" onclick={oncollapse}>
-      <svg viewBox="0 0 16 16" class="size-4" fill="none" stroke="currentColor" stroke-width="1.6">
-        <path d="M6.5 3l5 5-5 5" />
-      </svg>
-    </button>
+    <div class="toolbar compact">
+      {#if artifacts !== null && artifacts.length > 0}
+        <a class="btn-ghost" href={exportUrl("bundle")} download>Bundle</a>
+        <a class="btn-ghost" href={exportUrl("report")} target="_blank" rel="noreferrer">Report</a>
+      {/if}
+      <button type="button" class="icon-btn" aria-label="Collapse the shelf" onclick={oncollapse}>
+        <svg viewBox="0 0 16 16" class="size-4" fill="none" stroke="currentColor" stroke-width="1.6">
+          <path d="M6.5 3l5 5-5 5" />
+        </svg>
+      </button>
+    </div>
   </div>
 
   <div class="column-scroll flex flex-col gap-3">
@@ -96,7 +108,7 @@
         can re-run.
       </p>
     {:else}
-      {#each cards as { artifact, log } (artifact.name)}
+      {#each cards as { artifact, log, runs } (artifact.name)}
         <article class="artifact">
           <header class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="artifact-name">{artifact.name}</h3>
@@ -124,7 +136,26 @@
             {artifact.outputs.length}
             {artifact.outputs.length === 1 ? "output" : "outputs"} · updated
             {formatAge(artifact.updated, now)}
+            {#if artifact.depends_on.length > 0}
+              · reads {artifact.depends_on.join(", ")}
+            {/if}
           </p>
+
+          {#if runs.length > 0}
+            <details class="mt-2">
+              <summary class="tool-summary">
+                {runs.length === 1 ? `produced by run #${runs[0]?.n}` : `${runs.length} runs touched it`}
+              </summary>
+              <ul class="mt-1 flex flex-col gap-1">
+                {#each runs as turn (turn.n)}
+                  <li class="hint">
+                    <span class="tabular-nums">#{turn.n}</span> · {formatAge(turn.finished, now)} ·
+                    <span class="text-fg">{turn.prompt}</span>
+                  </li>
+                {/each}
+              </ul>
+            </details>
+          {/if}
 
           {#each artifact.outputs as file (file.path)}
             {#if file.kind === "image"}
@@ -171,6 +202,26 @@
           {/if}
         </article>
       {/each}
+    {/if}
+
+    {#if turns !== null && turns.length > 0}
+      <details>
+        <summary class="tool-summary">Run history · {turns.length} runs</summary>
+        <ul class="mt-2 flex flex-col gap-1.5">
+          {#each turns as turn (turn.n)}
+            <li class="hint">
+              <span class="tabular-nums">#{turn.n}</span>
+              <span class="badge" data-tone={turn.ok ? undefined : "danger"}>
+                {turn.kind === "regenerate" ? "regenerate" : "prompt"}
+              </span>
+              {formatAge(turn.finished, now)} · <span class="text-fg">{turn.prompt}</span>
+              {#if turn.artifacts.length > 0}
+                <span class="font-mono">→ {turn.artifacts.join(", ")}</span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </details>
     {/if}
   </div>
 </section>
