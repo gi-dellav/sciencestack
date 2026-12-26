@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # build.rs embeds web/dist, so the UI has to build before anything cargo does
+      - name: UI
+        run: |
+          cd web
+          bun install --frozen-lockfile
+          bun run check
+          bun test
+          bun run build
+      - name: Rust
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked

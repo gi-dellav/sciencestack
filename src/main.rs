@@ -459,7 +459,9 @@ fn default_state_dir() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("XDG_STATE_HOME").filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(dir).join("sciencestack"));
     }
-    let home = std::env::var_os("HOME").context("HOME is not set; pass --state-dir")?;
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .context("HOME is not set; pass --state-dir")?;
     Ok(PathBuf::from(home).join(".sciencestack"))
 }
 
@@ -474,7 +476,7 @@ fn main() -> Result<()> {
     let mut host = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let mut port: u16 = 7717;
     let mut token: Option<String> = None;
-    let mut python = "python3".to_string();
+    let mut python = if cfg!(windows) { "python" } else { "python3" }.to_string();
     let mut artifacts: Option<PathBuf> = None;
     let mut state_dir: Option<PathBuf> = None;
 
