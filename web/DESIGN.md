@@ -68,12 +68,12 @@ agents should reuse and extend.
 | `.splitter` | The draggable hairline between them: `role="separator"`, `tabindex="0"`, arrows nudge (Shift: coarse), Enter resets, double-click resets, `data-dragging` while dragged. Hidden below `md`, where the panes stack. |
 | `.rail` / `.rail-label` | What a collapsed pane leaves behind: a 36px strip (a row when stacked) that reopens it. |
 | `.column` / `.column-scroll` | What lives inside a pane and its `overflow-y-auto` body. |
-| `.shell-head` | Header row: current project root, theme toggle, providers, access. |
+| `.shell-head` | Header row: current project root, theme toggle, explorer, providers, MCP, access. |
 | `.compact` | *On demand.* Tightens controls and table rows inside it. |
 | `.toolbar` | *On demand.* Filters and actions above data. Primary action last. |
 | `.table-wrap` + `.table` | Data lists (Markdown tables in an answer). `.num` right-aligns. |
 | `.dialog` / `.dialog-wide` | Native `<dialog>` opened with `showModal()`: the provider settings. |
-| `.provider-list` / `.provider-row` | One provider per row in the settings dialog: name, badges, key field. |
+| `.provider-list` / `.provider-row` | One per row in the settings dialogs: a provider's name, badges and key field, or an MCP server's name, badges, one-phrase summary and a `<details>` holding its command, keys and enable toggle. |
 
 ## 3. Type
 

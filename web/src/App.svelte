@@ -3,6 +3,7 @@
   import Chat from "./components/Chat.svelte";
   import Editor from "./components/Editor.svelte";
   import Explorer from "./components/Explorer.svelte";
+  import Mcp from "./components/Mcp.svelte";
   import Providers from "./components/Providers.svelte";
   import Shelf from "./components/Shelf.svelte";
   import Sidebar from "./components/Sidebar.svelte";
@@ -288,6 +289,8 @@
       <Explorer project={daemon?.current ?? ""} {root} />
 
       <Providers />
+
+      <Mcp />
 
       <div class="toolbar">
         <label class="hint" for="access">access</label>

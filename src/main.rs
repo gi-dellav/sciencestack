@@ -9,6 +9,7 @@ mod artifacts;
 mod export;
 mod files;
 mod latex;
+mod mcp;
 mod providers;
 mod server;
 mod turn;
@@ -242,6 +243,9 @@ pub struct App {
     /// Provider, model and API keys the UI set, shared with running turns.
     pub providers: Arc<Mutex<providers::Settings>>,
     providers_file: PathBuf,
+    /// MCP servers the UI enabled, shared with running turns.
+    pub mcp: Arc<Mutex<mcp::Settings>>,
+    mcp_file: PathBuf,
     /// LaTeX compile jobs, one per artifact, superseded as the editor saves.
     pub latex: latex::Jobs,
     /// Watched source versions, so the editor hears about the agent's edits.
@@ -292,6 +296,7 @@ impl App {
             }
         }
         let providers_file = state_dir.join("providers.json");
+        let mcp_file = state_dir.join("mcp.json");
         Arc::new(App {
             binary,
             python,
@@ -300,6 +305,8 @@ impl App {
             registry: Mutex::new(Registry { projects, current }),
             providers: Arc::new(Mutex::new(providers::Settings::load(&providers_file))),
             providers_file,
+            mcp: Arc::new(Mutex::new(mcp::Settings::load(&mcp_file))),
+            mcp_file,
             latex: latex::Jobs::new(),
             watch: watch::Watcher::new(),
         })
@@ -309,6 +316,13 @@ impl App {
     pub fn save_providers(&self) -> Result<()> {
         let settings = self.providers.lock().unwrap().clone();
         settings.save(&self.providers_file)
+    }
+
+    /// Persist the MCP choices and hand the OAuth ones to zerostack's config.
+    pub fn save_mcp(&self) -> Result<()> {
+        let settings = self.mcp.lock().unwrap().clone();
+        settings.save(&self.mcp_file)?;
+        mcp::sync_config(&settings)
     }
 
     /// The project every request without an explicit id operates on. There is

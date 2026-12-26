@@ -121,7 +121,7 @@ impl Settings {
 }
 
 /// Owner-only, like zerostack does for its own config file.
-fn restrict(path: &Path) {
+pub(crate) fn restrict(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -133,6 +133,16 @@ fn restrict(path: &Path) {
 /// `ZS_CONFIG_DIR`, then `$XDG_CONFIG_HOME/zerostack`, then
 /// `$XDG_DATA_HOME/zerostack`. `None` when the file has never been written.
 pub fn config_path() -> Option<PathBuf> {
+    config_dirs()
+        .into_iter()
+        .map(|dir| dir.join("config.toml"))
+        .find(|path| path.is_file())
+}
+
+/// The directories zerostack looks in for its config, in its own order: first
+/// `ZS_CONFIG_DIR`, then `$XDG_CONFIG_HOME/zerostack`, then
+/// `$XDG_DATA_HOME/zerostack`, each with the home-relative fallback.
+pub(crate) fn config_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(dir) = std::env::var_os("ZS_CONFIG_DIR").filter(|value| !value.is_empty()) {
         dirs.push(PathBuf::from(dir));
@@ -148,9 +158,7 @@ pub fn config_path() -> Option<PathBuf> {
         dirs.push(home.join(".config/zerostack"));
         dirs.push(home.join(".local/share/zerostack"));
     }
-    dirs.into_iter()
-        .map(|dir| dir.join("config.toml"))
-        .find(|path| path.is_file())
+    dirs
 }
 
 /// Read the config file when there is one; an unreadable one is the same as

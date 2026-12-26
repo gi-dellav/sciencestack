@@ -10,7 +10,7 @@ use zerostack_client_sdk::asynchronous::{AsyncInstance, AsyncSessionStore};
 use zerostack_client_sdk::instance::{OutputEvent, OutputObserver, SpawnOptions, Stream};
 
 use crate::providers::{self, Settings};
-use crate::{Project, SESSION_NAME, artifacts, now_secs, turns};
+use crate::{Project, SESSION_NAME, artifacts, mcp, now_secs, turns};
 
 /// A turn is a whole scientific task: it gets half an hour before the SDK
 /// kills the process group.
@@ -21,8 +21,13 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(15);
 const STREAM_CAP: usize = 400_000;
 
 /// Run one turn to completion and leave the outcome in the shared state.
-pub async fn run(project: Arc<Project>, prompt: String, settings: Arc<Mutex<Settings>>) {
-    let outcome = run_turn(&project, &prompt, &settings).await;
+pub async fn run(
+    project: Arc<Project>,
+    prompt: String,
+    settings: Arc<Mutex<Settings>>,
+    mcp: Arc<Mutex<mcp::Settings>>,
+) {
+    let outcome = run_turn(&project, &prompt, &settings, &mcp).await;
     let mut inner = project.inner.lock().unwrap();
     inner.running = false;
     if let Err(error) = outcome {
@@ -35,6 +40,7 @@ async fn run_turn(
     project: &Arc<Project>,
     prompt: &str,
     settings: &Arc<Mutex<Settings>>,
+    mcp: &Arc<Mutex<mcp::Settings>>,
 ) -> anyhow::Result<()> {
     let started = now_secs();
     let before = artifacts::snapshot(&project.artifacts);
@@ -51,7 +57,8 @@ async fn run_turn(
     // zerostack's own config.
     let base = {
         let settings = settings.lock().unwrap().clone();
-        settings.apply(base, &providers::providers(&providers::read_config()))
+        let base = settings.apply(base, &providers::providers(&providers::read_config()));
+        mcp::apply(&mcp.lock().unwrap(), base)
     };
     let store = AsyncSessionStore::for_command(&base);
 

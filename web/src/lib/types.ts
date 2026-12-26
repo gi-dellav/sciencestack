@@ -177,6 +177,46 @@ export interface ProvidersView {
   providers: ProviderView[];
 }
 
+/** One environment variable of an MCP server; a secret's value is never sent. */
+export interface McpVarView {
+  key: string;
+  hint: string;
+  secret: boolean;
+  /** The value in use, empty for a secret. */
+  value: string;
+  /** True while a value is set, a stored secret included. */
+  set: boolean;
+}
+
+/** One MCP server the settings dialog can set up and switch on. */
+export interface McpServerView {
+  name: string;
+  title: string;
+  /** One phrase, for the row. */
+  summary: string;
+  /** How to get an account, a login or a local service working, when needed. */
+  setup: string | null;
+  docs: string;
+  kind: "stdio" | "http";
+  /** What to run once to get the server, when it is not just a URL. */
+  install: string | null;
+  enabled: boolean;
+  /** The command line or URL a turn will use, defaults filled in. */
+  target: string;
+  default_target: string;
+  /** True when the program a stdio command line starts is on PATH. */
+  installed: boolean;
+  oauth: boolean;
+  logged_in: boolean;
+  vars: McpVarView[];
+}
+
+export interface McpView {
+  servers: McpServerView[];
+  /** The config file OAuth servers are written to, when there is a TOML one. */
+  config_file: string | null;
+}
+
 export interface RegenerateOutput {
   ok: boolean;
   code: number | null;

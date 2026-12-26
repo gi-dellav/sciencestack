@@ -18,7 +18,7 @@ use zerostack_client_sdk::sessions::{MessageRole, SessionStore};
 
 use crate::artifacts::{self, safe_join, valid_name};
 use crate::providers;
-use crate::{Access, App, Project, export, files, latex, now_secs, turn, turns, watch};
+use crate::{Access, App, Project, export, files, latex, mcp, now_secs, turn, turns, watch};
 
 /// Everything `bun run build` wrote to `web/dist`, embedded at compile time.
 mod embedded {
@@ -46,6 +46,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/providers", get(list_providers))
         .route("/providers/active", post(set_provider))
         .route("/providers/{name}/key", post(set_key).delete(clear_key))
+        .route("/mcp", get(list_mcp))
+        .route("/mcp/{name}", post(set_mcp))
         .route("/files", get(file_tree))
         .route("/files/{*path}", get(file_read).put(file_write))
         .route("/artifacts", get(list_artifacts))
@@ -373,7 +375,8 @@ async fn prompt(State(app): State<Arc<App>>, Json(request): Json<PromptRequest>)
     }
     let owned = project.clone();
     let settings = app.providers.clone();
-    tokio::spawn(async move { turn::run(owned, text, settings).await });
+    let mcp = app.mcp.clone();
+    tokio::spawn(async move { turn::run(owned, text, settings, mcp).await });
     StatusCode::ACCEPTED.into_response()
 }
 
@@ -923,6 +926,171 @@ fn known_provider(name: &str) -> bool {
         .any(|provider| provider.name == name)
 }
 
+/// One MCP server as the dialog shows it: what it is, and how it is set up.
+#[derive(Serialize)]
+struct McpServerView {
+    name: String,
+    title: String,
+    /// One phrase, for the row.
+    summary: String,
+    /// How to get an account, a login or a local service working, when the row
+    /// alone is not enough; the help popup lists these.
+    setup: Option<String>,
+    docs: String,
+    /// `stdio` for a command zerostack runs, `http` for a URL.
+    kind: &'static str,
+    /// What to run once to get the server, when it is not just a URL.
+    install: Option<String>,
+    /// True while the server is handed to every turn.
+    enabled: bool,
+    /// The command line or URL a turn will use, defaults filled in.
+    target: String,
+    /// The catalog's own command line or URL, to reset a field to.
+    default_target: String,
+    /// True when the program a stdio command line starts is on PATH.
+    installed: bool,
+    /// True for a hosted server that needs `/mcp login` in zerostack.
+    oauth: bool,
+    logged_in: bool,
+    vars: Vec<McpVarView>,
+}
+
+/// One environment variable of an MCP server. A secret's value is never sent
+/// back, only whether one is set.
+#[derive(Serialize)]
+struct McpVarView {
+    key: String,
+    hint: String,
+    secret: bool,
+    value: String,
+    set: bool,
+}
+
+#[derive(Serialize)]
+struct McpView {
+    servers: Vec<McpServerView>,
+    /// The file OAuth blocks are written to, when there is a TOML one.
+    config_file: Option<String>,
+}
+
+fn mcp_view(app: &App) -> McpView {
+    let settings = app.mcp.lock().unwrap().clone();
+    let servers = mcp::CATALOG
+        .iter()
+        .map(|server| {
+            let entry = settings.entry(server.name);
+            let target = server.target(&entry);
+            let vars = server
+                .vars
+                .iter()
+                .map(|var| {
+                    let value = server
+                        .env(&entry)
+                        .into_iter()
+                        .find(|(key, _)| key == var.key)
+                        .map(|(_, value)| value)
+                        .unwrap_or_default();
+                    McpVarView {
+                        key: var.key.to_string(),
+                        hint: var.hint.to_string(),
+                        secret: var.secret,
+                        value: if var.secret { String::new() } else { value.clone() },
+                        set: !value.is_empty(),
+                    }
+                })
+                .collect();
+            McpServerView {
+                name: server.name.to_string(),
+                title: server.title.to_string(),
+                summary: server.summary.to_string(),
+                setup: server.setup.map(str::to_string),
+                docs: server.docs.to_string(),
+                kind: if server.kind == mcp::Kind::Stdio { "stdio" } else { "http" },
+                install: server.install.map(str::to_string),
+                enabled: entry.enabled,
+                installed: mcp::installed(&target),
+                target,
+                default_target: server.default.to_string(),
+                oauth: server.oauth,
+                logged_in: mcp::logged_in(server.name),
+                vars,
+            }
+        })
+        .collect();
+    McpView {
+        servers,
+        config_file: providers::config_path().map(|path| path.display().to_string()),
+    }
+}
+
+async fn list_mcp(State(app): State<Arc<App>>) -> Json<McpView> {
+    Json(mcp_view(&app))
+}
+
+#[derive(Deserialize)]
+struct McpRequest {
+    enabled: bool,
+    /// Left out when only the toggle changed.
+    #[serde(default)]
+    command: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    /// Variable name to value; `null` clears a stored value. A name left out
+    /// keeps what is stored, so a secret never has to travel back to the UI.
+    #[serde(default)]
+    env: std::collections::BTreeMap<String, Option<String>>,
+}
+
+async fn set_mcp(
+    State(app): State<Arc<App>>,
+    UrlPath(name): UrlPath<String>,
+    Json(request): Json<McpRequest>,
+) -> Response {
+    let Some(server) = mcp::server(&name) else {
+        return (StatusCode::BAD_REQUEST, format!("unknown MCP server {name:?}")).into_response();
+    };
+    if let Some(key) = request
+        .env
+        .keys()
+        .find(|key| !server.vars.iter().any(|var| var.key == *key))
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            format!("{name} reads no environment variable {key:?}"),
+        )
+            .into_response();
+    }
+    {
+        let mut settings = app.mcp.lock().unwrap();
+        let entry = settings.servers.entry(name).or_default();
+        entry.enabled = request.enabled;
+        if let Some(command) = request.command {
+            entry.command = command.trim().to_string();
+        }
+        if let Some(url) = request.url {
+            entry.url = url.trim().to_string();
+        }
+        for (key, value) in request.env {
+            let value = value
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
+            if let Some(value) = value {
+                entry.env.insert(key, value);
+            } else {
+                entry.env.remove(&key);
+            }
+        }
+    }
+    match app.save_mcp() {
+        Ok(()) => Json(mcp_view(&app)).into_response(),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("saving the MCP settings: {error:#}"),
+        )
+            .into_response(),
+    }
+}
+
 /// Persist the settings and hand back what the dialog should now show.
 fn saved(app: Arc<App>) -> Response {
     match app.save_providers() {
@@ -1168,6 +1336,91 @@ mod tests {
         );
         assert_eq!(expand_home("~data", Some(home)), PathBuf::from("~data"));
         assert_eq!(expand_home("~/data", None), PathBuf::from("~/data"));
+    }
+
+    /// The dialog edits one server at a time and never gets a stored key back.
+    #[tokio::test]
+    async fn mcp_settings_keep_secrets_in_the_daemon() {
+        let state = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let app = App::load(
+            zerostack_client_sdk::Binary::at("/bin/true"),
+            "python3".into(),
+            None,
+            state.path(),
+        );
+        app.add(root.path(), None).unwrap();
+
+        let response = set_mcp(
+            State(app.clone()),
+            UrlPath("zotero".into()),
+            Json(McpRequest {
+                enabled: true,
+                command: None,
+                url: None,
+                env: [("ZOTERO_API_KEY".to_string(), Some("sk-secret".to_string()))].into(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let stored = std::fs::read_to_string(state.path().join("mcp.json")).unwrap();
+        assert!(stored.contains("sk-secret"), "{stored}");
+
+        // The toggle alone leaves the key alone, and the view never shows it.
+        let view = mcp_view(&app);
+        let zotero = view
+            .servers
+            .iter()
+            .find(|server| server.name == "zotero")
+            .unwrap();
+        assert!(zotero.enabled);
+        let key = zotero
+            .vars
+            .iter()
+            .find(|var| var.key == "ZOTERO_API_KEY")
+            .unwrap();
+        assert!(key.set && key.value.is_empty(), "a secret is never sent back");
+
+        let response = set_mcp(
+            State(app.clone()),
+            UrlPath("zotero".into()),
+            Json(McpRequest {
+                enabled: false,
+                command: None,
+                url: None,
+                env: [("ZOTERO_API_KEY".to_string(), None)].into(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let stored = std::fs::read_to_string(state.path().join("mcp.json")).unwrap();
+        assert!(!stored.contains("sk-secret"), "{stored}");
+
+        let unknown = set_mcp(
+            State(app.clone()),
+            UrlPath("nope".into()),
+            Json(McpRequest {
+                enabled: true,
+                command: None,
+                url: None,
+                env: Default::default(),
+            }),
+        )
+        .await;
+        assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+
+        let wrong_var = set_mcp(
+            State(app),
+            UrlPath("zotero".into()),
+            Json(McpRequest {
+                enabled: true,
+                command: None,
+                url: None,
+                env: [("NOT_A_VAR".to_string(), Some("x".to_string()))].into(),
+            }),
+        )
+        .await;
+        assert_eq!(wrong_var.status(), StatusCode::BAD_REQUEST);
     }
 
     #[test]
